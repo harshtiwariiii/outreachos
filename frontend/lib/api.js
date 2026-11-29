@@ -1,0 +1,88 @@
+// Thin client for the OutreachOS FastAPI backend.
+
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+
+export class ApiError extends Error {
+  constructor(message, status) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function detailMessage(body, status) {
+  const detail = body && body.detail;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail) && detail.length) {
+    return detail
+      .map((d) => `${(d.loc || []).filter((p) => p !== "body").join(".")}: ${d.msg}`)
+      .join("; ");
+  }
+  return `Request failed (${status})`;
+}
+
+export async function request(path, { method = "GET", body, raw = false } = {}) {
+  let res;
+  try {
+    res = await fetch(`${API_URL}${path}`, {
+      method,
+      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      body: body !== undefined ? JSON.stringify(body) : undefined,
+      cache: "no-store",
+    });
+  } catch {
+    throw new ApiError(`Cannot reach the API at ${API_URL}. Is the backend running?`, 0);
+  }
+  if (!res.ok) {
+    let payload = null;
+    try {
+      payload = await res.json();
+    } catch {
+      /* non-JSON error */
+    }
+    throw new ApiError(detailMessage(payload, res.status), res.status);
+  }
+  if (raw) return res;
+  if (res.status === 204) return null;
+  return res.json();
+}
+
+const qs = (params) => {
+  const s = new URLSearchParams(
+    Object.entries(params).filter(([, v]) => v !== undefined && v !== null && v !== "")
+  ).toString();
+  return s ? `?${s}` : "";
+};
+
+export const api = {
+  status: () => request("/api/system/status"),
+  meta: () => request("/api/system/meta"),
+  seed: () => request("/api/system/seed", { method: "POST" }),
+  dashboard: () => request("/api/dashboard"),
+
+  accounts: (params = {}) => request(`/api/accounts${qs(params)}`),
+  account: (id) => request(`/api/accounts/${id}`),
+  createAccount: (data) => request("/api/accounts", { method: "POST", body: data }),
+  updateAccount: (id, data) => request(`/api/accounts/${id}`, { method: "PATCH", body: data }),
+  deleteAccount: (id) => request(`/api/accounts/${id}`, { method: "DELETE" }),
+  analyze: (id) => request(`/api/accounts/${id}/analyze`, { method: "POST" }),
+  analyzeAll: (body = {}) => request("/api/accounts/analyze-all", { method: "POST", body }),
+  analyses: (id) => request(`/api/accounts/${id}/analyses`),
+  importCsv: (csv) => request("/api/accounts/import", { method: "POST", body: { csv } }),
+  exportUrl: () => `${API_URL}/api/accounts/export`,
+
+  addContact: (id, data) => request(`/api/accounts/${id}/contacts`, { method: "POST", body: data }),
+  deleteContact: (id, cid) => request(`/api/accounts/${id}/contacts/${cid}`, { method: "DELETE" }),
+  addSignal: (id, data) => request(`/api/accounts/${id}/signals`, { method: "POST", body: data }),
+  deleteSignal: (id, sid) => request(`/api/accounts/${id}/signals/${sid}`, { method: "DELETE" }),
+  knowledge: (id) => request(`/api/accounts/${id}/knowledge`),
+  addKnowledge: (id, data) => request(`/api/accounts/${id}/knowledge`, { method: "POST", body: data }),
+  deleteKnowledge: (id, did) => request(`/api/accounts/${id}/knowledge/${did}`, { method: "DELETE" }),
+
+  emails: (params = {}) => request(`/api/outreach/emails${qs(params)}`),
+  generateEmail: (data) => request("/api/outreach/generate", { method: "POST", body: data }),
+  updateEmail: (id, data) => request(`/api/outreach/emails/${id}`, { method: "PATCH", body: data }),
+  deleteEmail: (id) => request(`/api/outreach/emails/${id}`, { method: "DELETE" }),
+
+  intentWorkflow: (data) => request("/api/intent/workflow", { method: "POST", body: data }),
+  quickOutreach: (data) => request("/api/outreach", { method: "POST", body: data }),
+};

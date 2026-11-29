@@ -1,164 +1,192 @@
-## OutreachOS – AI-Powered Outreach & Intent Prototype
+# OutreachOS
 
-This is a **working prototype** of an AI-powered outreach & intent platform inspired by the problem statement:
+**An AI outbound platform for sales development teams.** OutreachOS watches live buyer signals,
+researches each target account, scores how ready it is to buy, and drafts a personalised email for
+a rep to approve. That leaves reps more time for conversations and less for manual research.
 
-- **Backend**: FastAPI
-- **Database**: SQLite via SQLAlchemy (easy to upgrade to Postgres)
-- **AI**: Local Ollama model (`phi3` by default) for research, scoring and outreach generation
-- **Frontend**: Next.js 14 (App Router)
+The AI runs **locally through [Ollama](https://ollama.com)**, so prospect data never leaves your
+machine and there are no per-call API costs. If the model is offline, every agent falls back to
+transparent rules, so the app keeps working.
 
-It demonstrates:
-
-- AI **Outreach Agent** that generates personalized emails.
-- AI **Research & Scoring Agents** that summarize an account from signals and produce an intent score.
-- A simple **Live Intent Dashboard** page that calls the agents pipeline end‑to‑end.
+![Pipeline overview dashboard](docs/screenshots/dashboard.png)
 
 ---
 
-## 1. Prerequisites
+## Why it matters
 
-1. **Python 3.10+**
-2. **Node.js 18+ and npm**
-3. **Ollama** from `https://ollama.com`
-4. Pull and run a small model (e.g. `phi3`)
+| Problem for an SDR team | What OutreachOS does |
+| --- | --- |
+| Reps spend hours researching accounts before they write anything | The **Research Agent** writes an account brief, the pain points, and the roles to contact |
+| Nobody knows which accounts to work first | A 0–100 **intent score** and buying stage rank every account, and the **Next best action** queue tells each rep what to do now |
+| Generic cold emails get ignored | The **Outreach Agent** grounds each email in a real, public trigger event and the recipient's role |
+| AI scores are a black box that managers don't trust | Every score is a **documented formula**: a rules score blended with AI judgement. The reason is shown on every account and the formula is on its own page |
+| AI can send something embarrassing | **A human approves every email.** Drafts move draft → approved → sent, and private intent data (such as website visits) is never quoted to a prospect |
+| Leadership can't see the impact | The dashboard shows estimated **rep time saved**, the stage funnel, the outreach pipeline, and weekly activity trends |
 
-In a terminal:
+## Features
 
-```bash
-ollama pull phi3
-ollama serve
+- **Pipeline dashboard:** KPIs (time saved, hot accounts, average intent, emails sent), a
+  prioritised action queue, the buying-stage funnel, the outreach pipeline, signals by type, an
+  8-week activity trend, and a recent-activity feed. Light and dark mode.
+- **Accounts:** search, filter by stage, and sort by intent. Analyze every account in one click,
+  **import accounts from a CRM CSV** (duplicates are skipped and row errors reported), and
+  **export to CSV** for Excel or Sheets (the export is protected against spreadsheet formula
+  injection).
+- **Account workspace:** an intent score ring with a rules-vs-AI breakdown, a research brief,
+  buyer signals, contacts, a per-account **knowledge base (RAG)**, an outreach history, and an
+  intent-score trend.
+- **Outreach outbox:** generate drafts in a professional, friendly or direct tone, then edit,
+  approve, open in your mail app, or mark as sent (send time is recorded).
+- **Intent Lab:** run the agents on any company without saving it, then save it as a tracked
+  account with one click.
+- **How scoring works:** live system status, the scoring formula, signal weights, recency decay,
+  stage thresholds, the ICP definition, and the ROI assumptions. Everything shown is read from
+  the running configuration.
+
+| Account workspace | Outreach outbox |
+| --- | --- |
+| ![Account](docs/screenshots/account.png) | ![Outreach](docs/screenshots/outreach.png) |
+
+| Accounts | How scoring works |
+| --- | --- |
+| ![Accounts](docs/screenshots/accounts.png) | ![Scoring](docs/screenshots/scoring.png) |
+
+## How it works
+
+```mermaid
+flowchart LR
+    S[Buyer signals<br/>funding · hiring · tool changes · visits] --> R
+    K[Knowledge base<br/>call notes · website · news] -->|RAG retrieval| R
+    R[Research Agent<br/>brief · pain points · personas] --> SC[Scoring Agent<br/>50% rules + 50% AI]
+    SC --> A[(Analysis<br/>score · stage · reason)]
+    A --> NBA[Next best action]
+    A --> O[Outreach Agent<br/>personalised draft]
+    O --> H{Human review}
+    H -->|approve| SENT[Sent]
 ```
 
-Keep the `ollama serve` terminal open; it listens on `http://127.0.0.1:11434`.
+**Scoring formula** (see `/scoring` in the app):
+
+```text
+rules score = Σ (signal weight × recency factor) + ICP fit × 20        capped at 100
+final score = 50% × rules score + 50% × AI score                       rules only when AI is offline
+stage       = awareness < 25 ≤ interest < 50 ≤ consideration < 75 ≤ decision
+```
+
+Signals older than 30 days count 70%, and those older than 90 days count 40%. Accounts scoring
+70 or more are flagged as **hot**.
+
+## Tech stack
+
+| Layer | Technology |
+| --- | --- |
+| Frontend | Next.js 14 (App Router), React 18, dependency-free SVG charts, plain CSS design tokens |
+| Backend | FastAPI, Pydantic v2, SQLAlchemy 2 |
+| Database | SQLite by default (set `DATABASE_URL` for Postgres). New columns are added automatically on startup |
+| AI | Ollama: `llama3.2:3b` for structured JSON output, `nomic-embed-text` for embeddings |
+| Quality | pytest (31 tests, no model needed), ruff, ESLint, GitHub Actions CI |
 
 ---
 
-## 2. Backend – Setup & Run (FastAPI + SQLite + Agents)
+## Quick start
 
-From the **project root**:
+**Requirements:** Python 3.10+ and Node.js 18+. Ollama is optional but recommended.
+
+### Windows: one command
+
+```powershell
+.\start.ps1 -Demo
+```
+
+This creates the virtual environment, installs dependencies, loads demo data, starts the API and
+the UI in separate windows, and opens <http://localhost:3000>.
+
+### Manual
 
 ```bash
+# 1) Optional: local AI
+ollama pull llama3.2:3b
+ollama pull nomic-embed-text
+
+# 2) Backend  →  http://localhost:8000  (interactive docs at /docs)
+python -m venv .venv
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
 cd backend
-python -m venv ..\.venv
-..\ .venv\Scripts\Activate.ps1   # on Windows PowerShell
 pip install -r requirements.txt
+copy .env.example .env          # macOS/Linux: cp .env.example .env
+python -m app.seed              # optional: 6 fictional demo accounts (--ai for full AI analysis)
 uvicorn app.main:app --reload
-```
 
-Backend base URL: `http://127.0.0.1:8000`
-
-### Backend API Endpoints
-
-- **Health**
-  - `GET /health` – simple health check.
-
-- **Accounts**
-  - `POST /api/accounts/` – create account.
-  - `GET /api/accounts/` – list all accounts.
-
-- **Outreach Agent**
-  - `POST /api/outreach/` – generate a personalized email using Ollama.
-
-    Example:
-
-    ```bash
-    curl -X POST http://127.0.0.1:8000/api/outreach/ \
-      -H "Content-Type: application/json" \
-      -d '{
-        "name": "John Doe",
-        "company": "Acme Corp",
-        "pain": "SDRs spending too much time on manual research"
-      }'
-    ```
-
-- **Intent / Research / Scoring Agents**
-  - `POST /api/intent/research` – Research Agent  
-    Request body (example):
-
-    ```json
-    {
-      "account_profile": {
-        "name": "Acme Corp",
-        "industry": "B2B SaaS",
-        "size": "200-500"
-      },
-      "signals": {
-        "triggers": [
-          { "type": "funding_round", "detail": "Series B last month" },
-          { "type": "hiring_trend", "detail": "Hiring 5+ SDRs" }
-        ]
-      }
-    }
-    ```
-
-  - `POST /api/intent/score` – Scoring Agent (takes research + signals).
-
-  - `POST /api/intent/workflow` – **combined pipeline**  
-    Runs:
-    1. Research Agent → summarizes the account.
-    2. Scoring Agent → returns `intent_score`, `stage`, `reason`.
-
-    Response shape:
-
-    ```json
-    {
-      "research": {
-        "company_overview": "...",
-        "icp_fit_score": 0.0,
-        "key_pain_points": ["..."],
-        "decision_makers": [ { "title": "...", "persona": "..." } ]
-      },
-      "scoring": {
-        "intent_score": 0,
-        "stage": "awareness",
-        "reason": "..."
-      }
-    }
-    ```
-
----
-
-## 3. Frontend – Setup & Run (Next.js 14)
-
-In a **separate terminal**, from the project root:
-
-```bash
+# 3) Frontend  →  http://localhost:3000   (in a second terminal)
 cd frontend
 npm install
 npm run dev
 ```
 
-Frontend base URL: `http://localhost:3000`
+On a fresh install, the dashboard also has a **Load demo data** button.
 
-### Frontend Pages
+## Configuration
 
-- `/` – simple dashboard entry with links.
-- `/accounts` – lists accounts from the backend (`GET /api/accounts/`).
-- `/intent` – **Live Intent Dashboard (Prototype)**:
-  - Calls `POST /api/intent/workflow` with mock signals.
-  - Displays:
-    - Company overview and ICP fit score.
-    - Key pain points.
-    - Intent score, stage, and reason.
+All settings are environment variables, or entries in `backend/.env` (see
+[`backend/.env.example`](backend/.env.example)).
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `DATABASE_URL` | `sqlite:///./outreachos.db` | Any SQLAlchemy URL |
+| `CORS_ORIGINS` | `http://localhost:3000,…` | Allowed frontend origins |
+| `LLM_ENABLED` | `true` | `false` forces rules-only mode |
+| `OLLAMA_BASE_URL` / `OLLAMA_MODEL` / `EMBEDDING_MODEL` | `localhost:11434` / `llama3.2:3b` / `nomic-embed-text` | Local AI |
+| `SELLER_COMPANY` / `SELLER_VALUE_PROP` | OutreachOS / … | Who the emails are written for |
+| `ICP_INDUSTRIES` / `ICP_SIZES` | b2b saas, software, … / 50-200, … | Ideal customer profile used for fit scoring |
+| `MINUTES_SAVED_PER_RESEARCH` / `MINUTES_SAVED_PER_EMAIL` | 20 / 10 | Assumptions behind the time-saved estimate |
+| `HOT_SCORE_THRESHOLD` | 70 | When an account is flagged as hot |
+
+The frontend reads `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`). See
+[`frontend/.env.example`](frontend/.env.example).
+
+## API overview
+
+Full interactive documentation is at **<http://localhost:8000/docs>**.
+
+| Area | Endpoints |
+| --- | --- |
+| Accounts | `GET/POST /api/accounts`, `GET/PATCH/DELETE /api/accounts/{id}` |
+| AI pipeline | `POST /api/accounts/{id}/analyze`, `GET /api/accounts/{id}/analyses`, `POST /api/accounts/analyze-all` |
+| CSV | `POST /api/accounts/import`, `GET /api/accounts/export` |
+| Signals / contacts / knowledge | `POST`/`DELETE` under `/api/accounts/{id}/signals`, `/contacts`, `/knowledge` |
+| Outreach | `POST /api/outreach/generate`, `GET /api/outreach/emails`, `PATCH`/`DELETE /api/outreach/emails/{id}` |
+| Dashboard | `GET /api/dashboard` |
+| Playground (stateless) | `POST /api/intent/research`, `/api/intent/score`, `/api/intent/workflow`, `POST /api/outreach` |
+| System | `GET /health`, `GET /api/system/status`, `GET /api/system/meta`, `POST /api/system/seed` |
+
+## Development
+
+```bash
+cd backend && pytest -q && ruff check .      # tests use a fake LLM, so no Ollama needed
+cd frontend && npm run lint && npm run build
+```
+
+CI runs both on every push ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+
+```text
+backend/app/
+  agents/      research, scoring, outreach agents · heuristics (rules + fallbacks) · rag
+  services/    llm (Ollama client) · pipeline (orchestration)
+  routers/     accounts · outreach · intent · dashboard · system
+  models.py    SQLAlchemy models    schemas/  Pydantic request/response models
+frontend/
+  app/         dashboard · accounts · accounts/[id] · outreach · intent · scoring
+  components/  UI kit, charts, email composer, app shell
+```
+
+## Roadmap
+
+- Live signal connectors (job boards, funding news, G2 / Bombora intent, website analytics)
+- CRM sync (HubSpot / Salesforce) and sending through Gmail / Outlook with reply tracking
+- Multi-step sequences and A/B testing of subject lines
+- User accounts, roles, and per-rep queues
+- Postgres + pgvector for knowledge bases at scale
 
 ---
 
-## 4. How This Maps to the Problem Statement
-
-- **Captures Live Buyer Signals (Prototype)**  
-  - Uses a simplified `signals.triggers` list to represent funding rounds, hiring trends, tech stack changes, etc.
-
-- **Automatically Researches Accounts & Contacts**  
-  - `Research Agent` (`run_research`) summarizes the company, extracts pain points, and surfaces decision‑maker personas.
-
-- **Generates Personalized Outreach**  
-  - `Outreach Agent` (`run_outreach`) generates personalized email subject + body based on name, company, and key pain.
-
-- **Unifies GTM Workflow (MVP)**  
-  - Backend agents pipeline (`/api/intent/workflow`) + Next.js UI show how signals → research → scoring → outreach can be unified.
-
-You can extend this prototype by:
-
-- Plugging in real data sources (G2, job boards, Crunchbase, product analytics, etc.).
-- Adding a Routing / Personalization Agent and CRM sync.
-- Replacing SQLite with Postgres and adding Redis + vector DB (e.g. Pinecone) for large‑scale RAG.
+All companies and people in the demo data are fictional.

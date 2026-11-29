@@ -1,11 +1,54 @@
-from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker, declarative_base
+from collections.abc import Iterator
 
-# SQLite for demo; swap with Postgres URL in production
-DATABASE_URL = "sqlite:///./outreachos.db"
+from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
-engine = create_engine(
-    DATABASE_URL, connect_args={"check_same_thread": False}
+from .core.config import settings
+
+_connect_args = (
+    {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
 )
-SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-Base = declarative_base()
+
+engine = create_engine(settings.database_url, connect_args=_connect_args)
+
+if settings.database_url.startswith("sqlite"):
+
+    @event.listens_for(engine, "connect")
+    def _enable_sqlite_foreign_keys(dbapi_connection, _record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+
+SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def init_db() -> None:
+    """Create missing tables, then add any columns introduced since the database
+    was first created (a tiny forward-only migration so existing SQLite files
+    keep working after an upgrade)."""
+    Base.metadata.create_all(bind=engine)
+    inspector = inspect(engine)
+    with engine.begin() as conn:
+        for table in Base.metadata.sorted_tables:
+            if not inspector.has_table(table.name):
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table.name)}
+            for column in table.columns:
+                if column.name in existing or not column.nullable:
+                    continue
+                col_type = column.type.compile(dialect=engine.dialect)
+                conn.execute(text(f'ALTER TABLE "{table.name}" ADD COLUMN "{column.name}" {col_type}'))
+
+
+def get_db() -> Iterator[Session]:
+    """FastAPI dependency that yields a DB session per request."""
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()

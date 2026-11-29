@@ -31,3 +31,12 @@ frontend/.env.production.local
 Thumbs.db
 
 
+
+# Local secrets / config
+.env
+backend/.env
+*.db
+*.db-journal
+.pytest_cache/
+.ruff_cache/
+frontend/next-env.d.ts

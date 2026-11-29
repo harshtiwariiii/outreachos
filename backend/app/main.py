@@ -1,34 +1,49 @@
+import logging
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .db import Base, engine
-from . import models
-from .routers import accounts, outreach, intent
+from . import models  # noqa: F401  (registers tables)
+from .core.config import settings
+from .db import init_db
+from .routers import accounts, dashboard, intent, outreach, system
 
-# Create tables
-Base.metadata.create_all(bind=engine)
+logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    init_db()
+    yield
+
 
 app = FastAPI(
-    title="OutreachOS Complete",
-    description="Full-stack demo: FastAPI + SQLite + Ollama + Next.js",
-    version="0.1.0",
+    title="OutreachOS API",
+    description=(
+        "AI-powered outbound platform: capture buyer signals, research accounts with a "
+        "local LLM + RAG, score intent and generate personalised outreach."
+    ),
+    version=settings.version,
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # relax for demo
+    allow_origins=settings.cors_origin_list,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 
-@app.get("/health")
+@app.get("/health", tags=["system"])
 def health_check():
-    return {"status": "ok", "service": "OutreachOS"}
+    return {"status": "ok", "service": settings.app_name, "version": settings.version}
 
 
-# Routers
 app.include_router(accounts.router, prefix="/api/accounts", tags=["accounts"])
 app.include_router(outreach.router, prefix="/api/outreach", tags=["outreach"])
 app.include_router(intent.router, prefix="/api/intent", tags=["intent"])
+app.include_router(dashboard.router, prefix="/api/dashboard", tags=["dashboard"])
+app.include_router(system.router, prefix="/api/system", tags=["system"])
