@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0
+
+### Added
+- **Free hosted deployment** on Neon (Postgres), Render (API, via `render.yaml`) and Vercel
+  (website), with a step-by-step guide in `docs/DEPLOY.md`.
+- **Password sign-in** for hosted use (`APP_PASSWORD`). It uses signed, expiring tokens; the
+  sign-in page and sign-out button are new; failed sign-ins are rate-limited. With no password set,
+  local development stays open as before.
+- **Postgres support.** `postgres://` and `postgresql://` URLs from hosting providers work as-is,
+  and connections are checked before use.
+- CI now runs the full test suite against both SQLite and Postgres.
+- The sign-in page explains free-tier cold starts ("Waking up the server…").
+- `start.ps1` detects when Windows Smart App Control blocks SQLAlchemy's compiled extension and
+  installs the pure-Python build instead.
+
+### Changed
+- CSV export now downloads through the authenticated API client instead of a plain link.
+
 ## 1.1.0
 
 ### Fixed

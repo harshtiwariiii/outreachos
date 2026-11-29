@@ -5,13 +5,17 @@ from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from .core.config import settings
 
-_connect_args = (
-    {"check_same_thread": False} if settings.database_url.startswith("sqlite") else {}
+_url = settings.sqlalchemy_url
+_is_sqlite = _url.startswith("sqlite")
+
+engine = create_engine(
+    _url,
+    connect_args={"check_same_thread": False} if _is_sqlite else {},
+    # hosted Postgres (e.g. Neon) closes idle connections; test before use
+    pool_pre_ping=not _is_sqlite,
 )
 
-engine = create_engine(settings.database_url, connect_args=_connect_args)
-
-if settings.database_url.startswith("sqlite"):
+if _is_sqlite:
 
     @event.listens_for(engine, "connect")
     def _enable_sqlite_foreign_keys(dbapi_connection, _record):

@@ -124,7 +124,7 @@ function AccountsInner() {
         </div>
         <div className="actions">
           <Button icon={IconUpload} onClick={() => setShowImport(true)}>Import CSV</Button>
-          <a className="btn" href={api.exportUrl()}><IconDownload /> Export</a>
+          <Button icon={IconDownload} busy={busy === "export"} onClick={() => run("export", api.downloadExport, "Export downloaded")}>Export</Button>
           <Button icon={IconRefresh} busy={busy === "analyze"} onClick={analyzeAll} disabled={!accounts.length}>Analyze all</Button>
           <Button variant="primary" icon={IconPlus} onClick={() => setShowNew(true)}>New account</Button>
         </div>

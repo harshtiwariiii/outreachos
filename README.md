@@ -82,11 +82,16 @@ Signals older than 30 days count 70%, and those older than 90 days count 40%. Ac
 | --- | --- |
 | Frontend | Next.js 14 (App Router), React 18, dependency-free SVG charts, plain CSS design tokens |
 | Backend | FastAPI, Pydantic v2, SQLAlchemy 2 |
-| Database | SQLite by default (set `DATABASE_URL` for Postgres). New columns are added automatically on startup |
+| Database | SQLite locally, Postgres in production (any `postgres://` URL works). New columns are added automatically on startup |
 | AI | Ollama: `llama3.2:3b` for structured JSON output, `nomic-embed-text` for embeddings |
-| Quality | pytest (31 tests, no model needed), ruff, ESLint, GitHub Actions CI |
+| Quality | pytest (39 tests on SQLite and Postgres, no model needed), ruff, ESLint, GitHub Actions CI |
 
 ---
+
+## Deploy for free
+
+The hosted version runs on **Neon** (Postgres), **Render** (API) and **Vercel** (website), all on free
+tiers and password-protected. Follow the 15-minute walkthrough in **[docs/DEPLOY.md](docs/DEPLOY.md)**.
 
 ## Quick start
 
@@ -140,6 +145,8 @@ All settings are environment variables, or entries in `backend/.env` (see
 | `ICP_INDUSTRIES` / `ICP_SIZES` | b2b saas, software, … / 50-200, … | Ideal customer profile used for fit scoring |
 | `MINUTES_SAVED_PER_RESEARCH` / `MINUTES_SAVED_PER_EMAIL` | 20 / 10 | Assumptions behind the time-saved estimate |
 | `HOT_SCORE_THRESHOLD` | 70 | When an account is flagged as hot |
+| `APP_PASSWORD` | *(empty)* | When set, the app requires sign-in with this password. Always set it for hosted deployments |
+| `SECRET_KEY` | *(derived)* | Signs login tokens (Render generates one automatically) |
 
 The frontend reads `NEXT_PUBLIC_API_URL` (default `http://localhost:8000`). See
 [`frontend/.env.example`](frontend/.env.example).
@@ -158,6 +165,7 @@ Full interactive documentation is at **<http://localhost:8000/docs>**.
 | Dashboard | `GET /api/dashboard` |
 | Playground (stateless) | `POST /api/intent/research`, `/api/intent/score`, `/api/intent/workflow`, `POST /api/outreach` |
 | System | `GET /health`, `GET /api/system/status`, `GET /api/system/meta`, `POST /api/system/seed` |
+| Auth | `GET /api/auth/status`, `POST /api/auth/login`. With `APP_PASSWORD` set, every other `/api` route needs `Authorization: Bearer <token>` |
 
 ## Development
 

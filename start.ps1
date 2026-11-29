@@ -35,6 +35,15 @@ if (-not (Test-Path $venvPython)) {
 Write-Host "Installing backend dependencies..." -ForegroundColor Cyan
 & $venvPython -m pip install -q -r (Join-Path $root "backend\requirements.txt")
 
+# Windows Smart App Control can block SQLAlchemy's compiled (.pyd) speedups.
+# If so, switch to the pure-Python build, which behaves identically.
+& $venvPython -c "import sqlalchemy.engine.row" 2>$null
+if ($LASTEXITCODE -ne 0) {
+  Write-Host "Windows blocked SQLAlchemy's compiled extension - installing the pure-Python build..." -ForegroundColor Yellow
+  $env:DISABLE_SQLALCHEMY_CEXT = "1"
+  & $venvPython -m pip install -q --force-reinstall --no-deps --no-binary sqlalchemy "sqlalchemy>=2.0.30,<3.0"
+}
+
 $envFile = Join-Path $root "backend\.env"
 if (-not (Test-Path $envFile)) { Copy-Item (Join-Path $root "backend\.env.example") $envFile }
 

@@ -1,4 +1,5 @@
 // Thin client for the OutreachOS FastAPI backend.
+import { clearToken, getToken, redirectToLogin } from "./auth";
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
 
@@ -21,16 +22,25 @@ function detailMessage(body, status) {
 }
 
 export async function request(path, { method = "GET", body, raw = false } = {}) {
+  const headers = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
   let res;
   try {
     res = await fetch(`${API_URL}${path}`, {
       method,
-      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       cache: "no-store",
     });
   } catch {
     throw new ApiError(`Cannot reach the API at ${API_URL}. Is the backend running?`, 0);
+  }
+  if (res.status === 401 && !path.startsWith("/api/auth/")) {
+    clearToken();
+    redirectToLogin();
+    throw new ApiError("Please sign in", 401);
   }
   if (!res.ok) {
     let payload = null;
@@ -53,7 +63,23 @@ const qs = (params) => {
   return s ? `?${s}` : "";
 };
 
+// Downloads the CSV export through fetch so the login token is sent along.
+async function downloadExport() {
+  const res = await request("/api/accounts/export", { raw: true });
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `outreachos-accounts-${new Date().toISOString().slice(0, 10)}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 export const api = {
+  authStatus: () => request("/api/auth/status"),
+  login: (password) => request("/api/auth/login", { method: "POST", body: { password } }),
+  downloadExport,
   status: () => request("/api/system/status"),
   meta: () => request("/api/system/meta"),
   seed: () => request("/api/system/seed", { method: "POST" }),
@@ -68,7 +94,6 @@ export const api = {
   analyzeAll: (body = {}) => request("/api/accounts/analyze-all", { method: "POST", body }),
   analyses: (id) => request(`/api/accounts/${id}/analyses`),
   importCsv: (csv) => request("/api/accounts/import", { method: "POST", body: { csv } }),
-  exportUrl: () => `${API_URL}/api/accounts/export`,
 
   addContact: (id, data) => request(`/api/accounts/${id}/contacts`, { method: "POST", body: data }),
   deleteContact: (id, cid) => request(`/api/accounts/${id}/contacts/${cid}`, { method: "DELETE" }),

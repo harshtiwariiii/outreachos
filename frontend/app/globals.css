@@ -426,6 +426,10 @@ table.table { width: 100%; border-collapse: collapse; }
 }
 .email-meta { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--text-3); }
 
+/* ------------------------------------------------------------------ login */
+.login-wrap { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+.login-card { width: 100%; max-width: 380px; padding: 28px; }
+
 /* ------------------------------------------------------------------ misc */
 .kv { display: grid; grid-template-columns: 120px 1fr; gap: 8px 12px; font-size: 13px; }
 .kv dt { color: var(--text-3); }

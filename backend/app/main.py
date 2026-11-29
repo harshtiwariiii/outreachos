@@ -1,13 +1,14 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import models  # noqa: F401  (registers tables)
+from .core.auth import require_auth
 from .core.config import settings
 from .db import init_db
-from .routers import accounts, dashboard, intent, outreach, system
+from .routers import accounts, auth, dashboard, intent, outreach, system
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -42,8 +43,10 @@ def health_check():
     return {"status": "ok", "service": settings.app_name, "version": settings.version}
 
 
-app.include_router(accounts.router, prefix="/api/accounts", tags=["accounts"])
-app.include_router(outreach.router, prefix="/api/outreach", tags=["outreach"])
-app.include_router(intent.router, prefix="/api/intent", tags=["intent"])
-app.include_router(dashboard.router, prefix="/api/dashboard", tags=["dashboard"])
-app.include_router(system.router, prefix="/api/system", tags=["system"])
+protected = [Depends(require_auth)]
+app.include_router(auth.router, prefix="/api/auth", tags=["auth"])
+app.include_router(accounts.router, prefix="/api/accounts", tags=["accounts"], dependencies=protected)
+app.include_router(outreach.router, prefix="/api/outreach", tags=["outreach"], dependencies=protected)
+app.include_router(intent.router, prefix="/api/intent", tags=["intent"], dependencies=protected)
+app.include_router(dashboard.router, prefix="/api/dashboard", tags=["dashboard"], dependencies=protected)
+app.include_router(system.router, prefix="/api/system", tags=["system"], dependencies=protected)

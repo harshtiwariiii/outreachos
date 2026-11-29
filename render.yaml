@@ -1,0 +1,31 @@
+# Render Blueprint – deploys the FastAPI backend on Render's free plan.
+# In Render: New + → Blueprint → pick this repo. You'll be asked for the
+# values marked `sync: false`. See docs/DEPLOY.md for the full walkthrough.
+services:
+  - type: web
+    name: outreachos-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      # Neon connection string, e.g. postgresql://user:pass@ep-xxx.neon.tech/neondb?sslmode=require
+      - key: DATABASE_URL
+        sync: false
+      # Shared password people type on the sign-in screen
+      - key: APP_PASSWORD
+        sync: false
+      # Your Vercel URL, e.g. https://outreachos.vercel.app (no trailing slash)
+      - key: CORS_ORIGINS
+        sync: false
+      # Signs login tokens – Render generates a random value
+      - key: SECRET_KEY
+        generateValue: true
+      # No GPU on the free plan: run the agents in transparent rules mode
+      - key: LLM_ENABLED
+        value: "false"

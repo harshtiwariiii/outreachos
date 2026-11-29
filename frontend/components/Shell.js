@@ -4,8 +4,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
+import { clearToken, getToken } from "@/lib/auth";
 import {
-  IconBuilding, IconDashboard, IconFlask, IconGauge, IconMail, IconMoon, IconSun,
+  IconBuilding, IconDashboard, IconFlask, IconGauge, IconLogout, IconMail, IconMoon, IconSun,
 } from "./Icons";
 import { ToastProvider } from "./ui";
 
@@ -70,9 +71,26 @@ function ThemeToggle() {
   );
 }
 
+function SignOut() {
+  const [signedIn, setSignedIn] = useState(false);
+  useEffect(() => setSignedIn(Boolean(getToken())), []);
+  if (!signedIn) return null;
+  return (
+    <button
+      type="button"
+      className="btn btn-ghost btn-sm"
+      onClick={() => { clearToken(); window.location.assign("/login"); }}
+    >
+      <IconLogout />
+      <span className="hide-sm">Sign out</span>
+    </button>
+  );
+}
+
 export default function Shell({ children }) {
   const path = usePathname();
   const isActive = (href) => (href === "/" ? path === "/" : path.startsWith(href));
+  if (path === "/login") return <ToastProvider>{children}</ToastProvider>;
   return (
     <ToastProvider>
       <div className="shell">
@@ -94,7 +112,10 @@ export default function Shell({ children }) {
           </nav>
           <div className="sidebar-foot">
             <AiStatus />
-            <ThemeToggle />
+            <div className="row" style={{ justifyContent: "center" }}>
+              <ThemeToggle />
+              <SignOut />
+            </div>
           </div>
         </aside>
         <main className="main">{children}</main>

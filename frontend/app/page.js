@@ -59,7 +59,7 @@ export default function DashboardPage() {
       </div>
       {data?.accounts > 0 && (
         <div className="actions">
-          <a className="btn" href={api.exportUrl()}><IconDownload /> Export CSV</a>
+          <Button icon={IconDownload} busy={busy === "export"} onClick={() => run("export", api.downloadExport, "Export downloaded")}>Export CSV</Button>
           <Button icon={IconRefresh} busy={busy === "analyze"} onClick={analyzeStale}>Re-score stale accounts</Button>
           <Link className="btn btn-primary" href="/accounts?new=1"><IconBuilding /> Add account</Link>
         </div>

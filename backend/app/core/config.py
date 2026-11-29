@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "OutreachOS"
-    version: str = "1.1.0"
+    version: str = "1.2.0"
 
     # Storage
     database_url: str = "sqlite:///./outreachos.db"
@@ -43,6 +43,26 @@ class Settings(BaseSettings):
     minutes_saved_per_research: int = 20
     minutes_saved_per_email: int = 10
     hot_score_threshold: int = 70
+
+    # Access control. When APP_PASSWORD is empty (local development) the API is
+    # open; when set, every /api route needs a token from POST /api/auth/login.
+    app_password: str = ""
+    secret_key: str = ""  # signs login tokens; falls back to a hash of the password
+    token_ttl_hours: int = 24 * 7
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.app_password)
+
+    @property
+    def sqlalchemy_url(self) -> str:
+        """Hosted Postgres providers hand out postgres:// or postgresql:// URLs;
+        point them at the psycopg 3 driver that requirements.txt installs."""
+        url = self.database_url.strip()
+        for prefix in ("postgres://", "postgresql://"):
+            if url.startswith(prefix):
+                return "postgresql+psycopg://" + url[len(prefix):]
+        return url
 
     @property
     def cors_origin_list(self) -> list[str]:

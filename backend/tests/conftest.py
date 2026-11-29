@@ -3,7 +3,9 @@ import tempfile
 
 # Configure before the app (and its settings) are imported.
 _tmp = tempfile.mkdtemp()
-os.environ["DATABASE_URL"] = f"sqlite:///{os.path.join(_tmp, 'test.db')}"
+# TEST_DATABASE_URL runs the suite against a real server (CI uses Postgres).
+_sqlite_url = f"sqlite:///{os.path.join(_tmp, 'test.db')}"
+os.environ["DATABASE_URL"] = os.environ.get("TEST_DATABASE_URL") or _sqlite_url
 os.environ["LLM_ENABLED"] = "false"
 
 import pytest  # noqa: E402
