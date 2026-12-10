@@ -1,8 +1,9 @@
 import logging
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from . import models  # noqa: F401  (registers tables)
 from .core.auth import require_auth
@@ -33,6 +34,18 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+@app.middleware("http")
+async def json_errors(request: Request, call_next):
+    """Turn unexpected errors into a JSON 500 *inside* the CORS middleware, so the
+    browser can read the error instead of reporting a CORS / network failure."""
+    try:
+        return await call_next(request)
+    except Exception:
+        logging.getLogger("app").exception("Unhandled error on %s %s", request.method, request.url.path)
+        return JSONResponse(status_code=500, content={"detail": "Something went wrong on the server"})
+
+
+# Added after the error middleware, so it wraps it (Starlette: last added = outermost).
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origin_list,

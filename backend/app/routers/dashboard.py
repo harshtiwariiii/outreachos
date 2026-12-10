@@ -136,15 +136,27 @@ def _rate(part: int, whole: int) -> float | None:
     return round(part / whole, 3) if whole else None
 
 
+def score_when_sent(email: models.OutreachEmail) -> int | None:
+    """The stored score at send time, or – for emails sent before v1.3 stored it –
+    the account's latest analysis made on or before the send date."""
+    if email.score_at_send is not None or email.sent_at is None:
+        return email.score_at_send
+    analyses = email.account.analyses  # newest first
+    before = [a for a in analyses if a.created_at <= email.sent_at]
+    chosen = before[0] if before else (analyses[-1] if analyses else None)
+    return chosen.intent_score if chosen else None
+
+
 def outreach_results(emails: list[models.OutreachEmail]) -> OutreachResults:
     delivered = [e for e in emails if e.sent_at is not None and e.status != "bounced"]
+    scores = {e.id: score_when_sent(e) for e in delivered}
     replied = [e for e in delivered if e.status in REPLIED]
     meetings = [e for e in delivered if e.status == "meeting_booked"]
     edges = [0, STAGE_THRESHOLDS["interest"], STAGE_THRESHOLDS["consideration"],
              STAGE_THRESHOLDS["decision"], 101]
     bands = []
     for stage, lo, hi in zip(STAGES, edges, edges[1:], strict=False):
-        in_band = [e for e in delivered if e.score_at_send is not None and lo <= e.score_at_send < hi]
+        in_band = [e for e in delivered if scores[e.id] is not None and lo <= scores[e.id] < hi]
         got = sum(1 for e in in_band if e.status in REPLIED)
         bands.append(ScoreBand(stage=stage, min_score=lo, max_score=min(hi - 1, 100),
                                delivered=len(in_band), replied=got, reply_rate=_rate(got, len(in_band))))

@@ -439,3 +439,63 @@ def test_run_daily(client, monkeypatch):
     assert report["signals"]["added"] == 1  # only the headline naming Cobalt Ledger matches
     assert report["replies"] == {"skipped": "IMAP not configured"}
     assert report["rescored"] == 1
+
+
+# ====================================================================== regressions found on the live site
+def test_claude_without_a_key_falls_back_instead_of_crashing(client, account, monkeypatch):
+    """Live bug: LLM_PROVIDER=anthropic with no key made the SDK raise a TypeError,
+    so every AI endpoint returned 500 instead of falling back to rules."""
+    monkeypatch.setattr(settings, "llm_enabled", True)
+    monkeypatch.setattr(settings, "llm_provider", "anthropic")
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    monkeypatch.setattr(llm, "_anthropic_client_instance", None)
+    acc_id = account["id"]
+    client.post(f"/api/accounts/{acc_id}/signals", json={"type": "funding_round", "detail": "Series B"})
+    analysis = client.post(f"/api/accounts/{acc_id}/analyze")
+    assert analysis.status_code == 200 and analysis.json()["engine"] == "heuristic"
+    email = client.post("/api/outreach/generate", json={"account_id": acc_id})
+    assert email.status_code == 201 and email.json()["engine"] == "heuristic"
+    page = net.FetchedPage(url="https://ledgerly.io/", status=200, content_type="text/html", text=PAGE)
+    monkeypatch.setattr(net, "fetch_public_url", lambda url: page)
+    preview = client.post("/api/accounts/enrich-preview", json={"website": "ledgerly.io"})
+    assert preview.status_code == 200 and preview.json()["engine"] == "heuristic"
+
+
+def test_unexpected_sdk_errors_fall_back(claude):
+    def boom(**kwargs):
+        raise TypeError("something new in the SDK")
+
+    claude.create = boom
+    with pytest.raises(llm.LLMError):
+        llm.chat_json("sys", "user", schema={"type": "object", "properties": {}})
+
+
+def test_server_errors_keep_cors_headers(client, account, monkeypatch):
+    from app.services import pipeline
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("bug")
+
+    monkeypatch.setattr(pipeline, "analyze_account", broken)
+    resp = client.post(f"/api/accounts/{account['id']}/analyze", headers={"Origin": "http://localhost:3000"})
+    assert resp.status_code == 500
+    assert resp.json() == {"detail": "Something went wrong on the server"}
+    assert resp.headers["access-control-allow-origin"] == "http://localhost:3000"
+
+
+def test_emails_sent_before_v13_still_count_in_the_score_chart(client, account):
+    email = _sent_email(client, account)
+    client.patch(f"/api/outreach/emails/{email['id']}", json={"status": "sent"})
+    from app.db import SessionLocal
+    from app.models import OutreachEmail
+
+    with SessionLocal() as db:  # simulate an email sent before score_at_send existed
+        db.get(OutreachEmail, email["id"]).score_at_send = None
+        db.commit()
+    client.patch(f"/api/outreach/emails/{email['id']}", json={"status": "replied"})
+    results = client.get("/api/dashboard").json()["outreach_results"]
+    assert results["scored_sends"] == 1
+    band = next(b for b in results["by_score"] if b["delivered"])
+    assert band["stage"] == "interest" and band["replied"] == 1  # score 45 at send

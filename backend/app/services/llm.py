@@ -231,6 +231,10 @@ def _anthropic_key_configured() -> bool:
 def _anthropic_chat_json(system: str, user: str, schema: dict[str, Any] | None) -> dict[str, Any]:
     import anthropic
 
+    if not _anthropic_key_configured():
+        # Without credentials the SDK raises a TypeError at request time; fall
+        # back to rules before ever building a request.
+        raise LLMUnavailable("Set ANTHROPIC_API_KEY to enable Claude")
     client = _anthropic_client()
     output_config: dict[str, Any] = {"effort": settings.anthropic_effort}
     if schema:
@@ -259,6 +263,9 @@ def _anthropic_chat_json(system: str, user: str, schema: dict[str, Any] | None) 
         raise LLMError(f"Claude API error {exc.status_code}: {exc.message}") from exc
     except anthropic.APIConnectionError as exc:
         raise LLMUnavailable(f"Cannot reach the Claude API: {exc}") from exc
+    except Exception as exc:  # anything else from the SDK must not take the request down
+        log.exception("Unexpected error from the Claude API client")
+        raise LLMError(f"Claude API call failed: {exc.__class__.__name__}") from exc
 
     if response.stop_reason == "refusal":
         raise LLMError("Claude declined the request")
