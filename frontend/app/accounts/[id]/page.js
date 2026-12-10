@@ -9,8 +9,8 @@ import AccountForm from "@/components/AccountForm";
 import { ScoreHistory, ScoreRing } from "@/components/charts";
 import { EmailCard, EmailComposer } from "@/components/Email";
 import {
-  IconArrowLeft, IconBolt, IconBook, IconEdit, IconLinkedin, IconMail, IconPlus, IconRadar,
-  IconSparkle, IconTarget, IconTrash, IconUsers,
+  IconArrowLeft, IconBolt, IconBook, IconEdit, IconExternal, IconGlobe, IconLinkedin, IconMail, IconPlus,
+  IconRadar, IconRefresh, IconSparkle, IconTarget, IconTrash, IconUsers,
 } from "@/components/Icons";
 import {
   Banner, Button, EmptyState, EngineBadge, ErrorBanner, Field, Modal, PriorityTag, Skeleton, StageBadge,
@@ -23,7 +23,13 @@ const today = () => new Date().toISOString().slice(0, 10);
 /* ------------------------------------------------------------------ tabs */
 function SignalsTab({ account, onChange }) {
   const [form, setForm] = useState({ type: "funding_round", detail: "", source: "", occurred_at: today() });
+  const [lastRefresh, setLastRefresh] = useState(null);
   const { busy, run } = useAction();
+  const refresh = async () => {
+    const r = await run("refresh", () => api.refreshSignals(account.id), (x) =>
+      x.added.length ? `Found ${x.added.length} new signal(s) — re-run the analysis to update the score` : "No new signals found");
+    if (r) { setLastRefresh(r); if (r.added.length) onChange(); }
+  };
   const add = async (e) => {
     e.preventDefault();
     const ok = await run("add", () => api.addSignal(account.id, {
@@ -53,6 +59,18 @@ function SignalsTab({ account, onChange }) {
         <Button type="submit" variant="primary" icon={IconPlus} busy={busy === "add"} disabled={!form.detail.trim()}>Add signal</Button>
       </form>
       <div className="card card-pad">
+        <div className="row-between wrap" style={{ marginBottom: 12 }}>
+          <p className="small muted" style={{ maxWidth: 520 }}>
+            <strong>Find new signals</strong> checks the company’s public job board (Greenhouse / Lever) for open sales roles and Google News for funding, launches, leadership changes and expansion.
+          </p>
+          <Button icon={IconRefresh} busy={busy === "refresh"} onClick={refresh}>Find new signals</Button>
+        </div>
+        {lastRefresh && (
+          <p className="small subtle" style={{ marginBottom: 12 }}>
+            Checked: {lastRefresh.checked.join(", ") || "nothing"}
+            {lastRefresh.errors.length > 0 && ` · problems: ${lastRefresh.errors.join(", ")}`}
+          </p>
+        )}
         {account.signals.length === 0 ? (
           <EmptyState icon={IconRadar} title="No signals yet">Funding rounds, hiring spikes, tool changes and website visits all raise the intent score.</EmptyState>
         ) : (
@@ -61,8 +79,19 @@ function SignalsTab({ account, onChange }) {
               <div key={s.id} className="list-item">
                 <div className="icon-chip"><IconRadar /></div>
                 <div className="grow">
-                  <div className="row wrap"><strong>{SIGNAL_LABEL[s.type] || s.type}</strong>{s.source && <span className="small subtle">· {s.source}</span>}</div>
-                  <div>{s.detail}</div>
+                  <div className="row wrap">
+                    <strong>{SIGNAL_LABEL[s.type] || s.type}</strong>
+                    {s.source && <span className="small subtle">· {s.source}</span>}
+                    {s.automatic && <span className="badge badge-accent" title="Found automatically by a signal connector">Auto</span>}
+                  </div>
+                  <div>
+                    {s.detail}
+                    {s.url && /^https?:\/\//i.test(s.url) && (
+                      <a href={s.url} target="_blank" rel="noopener noreferrer" className="small" style={{ marginLeft: 6, whiteSpace: "nowrap" }}>
+                        Source <IconExternal width={12} height={12} />
+                      </a>
+                    )}
+                  </div>
                   <div className="small subtle">{formatDate(s.occurred_at || s.created_at)}</div>
                 </div>
                 <Button size="sm" variant="ghost" className="btn-danger" icon={IconTrash} aria-label="Delete signal" busy={busy === `del${s.id}`}
@@ -200,7 +229,8 @@ function EmailsTab({ account, emails, onDraft, onChange }) {
       ) : (
         emails.data.map((e) => (
           <EmailCard key={e.id} email={e} showAccount={false}
-            onChange={(u) => { emails.setData(emails.data.map((x) => (x.id === u.id ? u : x))); onChange(); }}
+            onChange={() => { emails.reload(); onChange(); }}
+            onCreated={() => { emails.reload(); onChange(); }}
             onDelete={() => { emails.reload(); onChange(); }} />
         ))
       )}
@@ -256,6 +286,11 @@ export default function AccountPage({ params }) {
   const a = acc.data;
   const analysis = a?.latest_analysis;
 
+  const enrichFromWebsite = () =>
+    run("enrich", () => api.enrich(id), (r) =>
+      `Read ${r.preview.title || a.website}: ${r.updated_fields.length ? `filled in ${r.updated_fields.join(" and ")}, ` : ""}saved the page to the knowledge base`
+    ).then((r) => r && acc.reload());
+
   const analyze = () =>
     run("analyze", () => api.analyze(id), (r) => `Scored ${r.intent_score}/100 · ${STAGE_LABEL[r.stage]} (${r.engine === "llm" ? "AI" : r.engine === "mixed" ? "AI + rules" : "rules"})`).then(acc.reload);
 
@@ -276,7 +311,10 @@ export default function AccountPage({ params }) {
     add_signals: () => setTab("signals"),
     add_contact: () => setTab("contacts"),
     draft_email: () => openDraft(undefined),
-    follow_up: () => openDraft(undefined),
+    follow_up: () => setTab("emails"),
+    respond: () => setTab("emails"),
+    meeting: () => setTab("emails"),
+    fix_contact: () => setTab("contacts"),
     review: () => setTab("emails"),
     send: () => setTab("emails"),
     nurture: () => setTab("signals"),
@@ -303,10 +341,16 @@ export default function AccountPage({ params }) {
           <p>
             {[a.industry, a.size && `${a.size} employees`, a.location].filter(Boolean).join(" · ") || "No firmographics yet"}
             {a.website && <> · <a href={/^https?:\/\//.test(a.website) ? a.website : `https://${a.website}`} target="_blank" rel="noopener noreferrer">{a.website}</a></>}
+            {a.owner_name && <> · Owner: <strong>{a.owner_name}</strong></>}
           </p>
         </div>
         <div className="actions">
           <Button icon={IconEdit} onClick={() => setEditing(true)}>Edit</Button>
+          {a.website && (
+            <Button icon={IconGlobe} busy={busy === "enrich"} onClick={enrichFromWebsite} title="Read the website: fill in empty details and add the page to the knowledge base">
+              Read website
+            </Button>
+          )}
           <Button className="btn-danger" icon={IconTrash} onClick={() => setConfirmDelete(true)}>Delete</Button>
           <Button icon={IconMail} onClick={() => openDraft(undefined)}>Draft email</Button>
           <Button variant="primary" icon={IconSparkle} busy={busy === "analyze"} onClick={analyze}>

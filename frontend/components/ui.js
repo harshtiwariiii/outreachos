@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { ENGINE_LABEL, STAGE_LABEL, STAGES, scoreTier } from "@/lib/format";
+import { EMAIL_STATUS_LABEL, ENGINE_LABEL, STAGE_LABEL, STAGES, scoreTier } from "@/lib/format";
 import { IconAlert, IconCheck, IconInfo, IconPriority, IconX } from "./Icons";
 
 /* ------------------------------------------------------------------ toasts */
@@ -191,10 +191,16 @@ export function EngineBadge({ engine, model }) {
   );
 }
 
+const EMAIL_BADGE = {
+  approved: "badge-accent",
+  sent: "badge-accent",
+  replied: "badge-good",
+  meeting_booked: "badge-good",
+  bounced: "badge-crit",
+};
+
 export function EmailStatusBadge({ status }) {
-  const map = { draft: ["", "Draft"], approved: ["badge-accent", "Approved"], sent: ["badge-good", "Sent"] };
-  const [cls, label] = map[status] || ["", status];
-  return <span className={`badge ${cls}`}>{label}</span>;
+  return <span className={`badge ${EMAIL_BADGE[status] || ""}`}>{EMAIL_STATUS_LABEL[status] || status}</span>;
 }
 
 export function Field({ label, children, className = "" }) {

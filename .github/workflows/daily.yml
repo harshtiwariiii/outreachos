@@ -1,0 +1,36 @@
+# Once a day: find new hiring/news signals for every account, check the inbox
+# for replies (when IMAP is configured) and re-score accounts whose signals
+# changed. Needs the repository secret APP_PASSWORD (the app's access password);
+# without it the job is skipped.
+name: Daily signals and replies
+
+on:
+  schedule:
+    - cron: "30 1 * * *" # 01:30 UTC = 07:00 IST
+  workflow_dispatch:
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      API_URL: ${{ vars.API_URL || 'https://outreachos-api-gkmn.onrender.com' }}
+      APP_PASSWORD: ${{ secrets.APP_PASSWORD }}
+    steps:
+      - name: Skip when APP_PASSWORD is not set
+        if: env.APP_PASSWORD == ''
+        run: echo "Add the APP_PASSWORD repository secret to enable the daily job."
+
+      - name: Wake the API
+        if: env.APP_PASSWORD != ''
+        run: curl --fail --silent --show-error --retry 5 --retry-delay 15 --max-time 90 "$API_URL/health"
+
+      - name: Sign in and run the daily job
+        if: env.APP_PASSWORD != ''
+        run: |
+          body=$(jq -n --arg p "$APP_PASSWORD" '{password: $p}')
+          token=$(curl --fail --silent --show-error --max-time 60 \
+            -H "Content-Type: application/json" -d "$body" "$API_URL/api/auth/login" | jq -r .token)
+          echo "::add-mask::$token"
+          curl --fail --silent --show-error --max-time 900 -X POST \
+            -H "Authorization: Bearer $token" "$API_URL/api/system/run-daily" | jq .

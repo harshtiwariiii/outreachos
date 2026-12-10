@@ -26,6 +26,14 @@ services:
       # Signs login tokens – Render generates a random value
       - key: SECRET_KEY
         generateValue: true
-      # No GPU on the free plan: run the agents in transparent rules mode
+      # No GPU on the free plan, so the agents use the hosted Claude API.
+      # Until ANTHROPIC_API_KEY is set they run in transparent rules mode.
       - key: LLM_ENABLED
-        value: "false"
+        value: "true"
+      - key: LLM_PROVIDER
+        value: anthropic
+      # From https://platform.claude.com → API keys. Optional; leave empty for rules mode.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      # Optional email sending / reply detection: add SMTP_HOST, SMTP_PORT,
+      # SMTP_USERNAME, SMTP_PASSWORD and IMAP_HOST under Environment (see docs/DEPLOY.md).

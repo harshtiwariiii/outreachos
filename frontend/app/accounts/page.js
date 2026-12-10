@@ -4,8 +4,11 @@ import { Suspense, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
 import { STAGE_LABEL, STAGES, timeAgo } from "@/lib/format";
+import { useMe } from "@/lib/user";
 import AccountForm from "@/components/AccountForm";
-import { IconBuilding, IconDownload, IconPlus, IconRefresh, IconSearch, IconSparkle, IconUpload } from "@/components/Icons";
+import {
+  IconBuilding, IconDownload, IconPlus, IconRadar, IconRefresh, IconSearch, IconSparkle, IconUpload,
+} from "@/components/Icons";
 import {
   Banner, Button, EmptyState, ErrorBanner, Field, Modal, PriorityTag, ScoreBadge, Skeleton, StageBadge,
   useAction, useLoad, useToast,
@@ -91,6 +94,8 @@ function AccountsInner() {
   const [query, setQuery] = useState("");
   const [stage, setStage] = useState(params.get("stage") || "");
   const [sort, setSort] = useState("intent");
+  const [owner, setOwner] = useState("");
+  const me = useMe();
   const [showNew, setShowNew] = useState(params.get("new") === "1");
   const [showImport, setShowImport] = useState(false);
   const { busy, run } = useAction();
@@ -100,7 +105,7 @@ function AccountsInner() {
     return () => clearTimeout(t);
   }, [search]);
 
-  const { data, error, loading, reload } = useLoad(() => api.accounts({ search: query, stage, sort }), [query, stage, sort]);
+  const { data, error, loading, reload } = useLoad(() => api.accounts({ search: query, stage, sort, owner }), [query, stage, sort, owner]);
 
   const create = async (payload) => {
     const acc = await run("create", () => api.createAccount(payload), `Created ${payload.name}`);
@@ -111,8 +116,13 @@ function AccountsInner() {
   const analyzeAll = () =>
     run("analyze", () => api.analyzeAll({}), (r) => `Analyzed ${r.analyzed} account(s)`).then(reload);
   const seed = () => run("seed", () => api.seed(), (r) => `Loaded ${r.created} demo accounts`).then(reload);
+  const findSignals = () =>
+    run("signals", () => api.refreshAllSignals({ owner }), (r) =>
+      r.added ? `Found ${r.added} new signal(s) — run “Analyze all” to update scores` : "No new signals found"
+    ).then(reload);
 
-  const filtered = query || stage;
+  const filtered = query || stage || owner;
+  const showOwner = (data || []).some((a) => a.owner_name);
   const accounts = data || [];
 
   return (
@@ -125,6 +135,7 @@ function AccountsInner() {
         <div className="actions">
           <Button icon={IconUpload} onClick={() => setShowImport(true)}>Import CSV</Button>
           <Button icon={IconDownload} busy={busy === "export"} onClick={() => run("export", api.downloadExport, "Export downloaded")}>Export</Button>
+          <Button icon={IconRadar} busy={busy === "signals"} onClick={findSignals} disabled={!accounts.length}>Find new signals</Button>
           <Button icon={IconRefresh} busy={busy === "analyze"} onClick={analyzeAll} disabled={!accounts.length}>Analyze all</Button>
           <Button variant="primary" icon={IconPlus} onClick={() => setShowNew(true)}>New account</Button>
         </div>
@@ -142,6 +153,13 @@ function AccountsInner() {
               <button type="button" key={s} className={stage === s ? "on" : ""} onClick={() => setStage(s)}>{STAGE_LABEL[s]}</button>
             ))}
           </div>
+          {me && (
+            <div className="segmented" role="group" aria-label="Filter by owner">
+              <button type="button" className={!owner ? "on" : ""} onClick={() => setOwner("")}>Everyone</button>
+              {me.id !== null && <button type="button" className={owner === "me" ? "on" : ""} onClick={() => setOwner("me")}>Mine</button>}
+              <button type="button" className={owner === "unassigned" ? "on" : ""} onClick={() => setOwner("unassigned")}>Unassigned</button>
+            </div>
+          )}
         </div>
         <label className="row small muted">
           Sort
@@ -160,7 +178,7 @@ function AccountsInner() {
           <div className="card-pad stack">{[1, 2, 3, 4].map((i) => <Skeleton key={i} height={36} />)}</div>
         ) : accounts.length === 0 ? (
           filtered ? (
-            <EmptyState icon={IconSearch} title="No matching accounts">Try a different search or stage filter.</EmptyState>
+            <EmptyState icon={IconSearch} title="No matching accounts">Try a different search, stage or owner filter.</EmptyState>
           ) : (
             <EmptyState
               icon={IconBuilding}
@@ -186,6 +204,7 @@ function AccountsInner() {
                   <th className="num">Signals</th>
                   <th className="num">Contacts</th>
                   <th>Next action</th>
+                  {showOwner && <th>Owner</th>}
                   <th>Last scored</th>
                 </tr>
               </thead>
@@ -208,6 +227,7 @@ function AccountsInner() {
                         </div>
                       )}
                     </td>
+                    {showOwner && <td className="small nowrap">{a.owner_name || <span className="subtle">—</span>}</td>}
                     <td className="small subtle nowrap">{a.last_analyzed_at ? timeAgo(a.last_analyzed_at) : "Never"}</td>
                   </tr>
                 ))}

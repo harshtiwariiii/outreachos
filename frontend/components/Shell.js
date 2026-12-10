@@ -5,8 +5,9 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api } from "@/lib/api";
 import { clearToken, getToken } from "@/lib/auth";
+import { clearMe, isAdmin, useMe } from "@/lib/user";
 import {
-  IconBuilding, IconDashboard, IconFlask, IconGauge, IconLogout, IconMail, IconMoon, IconSun,
+  IconBuilding, IconDashboard, IconFlask, IconGauge, IconLogout, IconMail, IconMoon, IconSun, IconUsers,
 } from "./Icons";
 import { ToastProvider } from "./ui";
 
@@ -17,6 +18,7 @@ const NAV = [
   { href: "/intent", label: "Intent Lab", icon: IconFlask },
   { href: "/scoring", label: "How scoring works", icon: IconGauge },
 ];
+const ADMIN_NAV = [{ href: "/team", label: "Team", icon: IconUsers }];
 
 function AiStatus() {
   const [status, setStatus] = useState(null);
@@ -37,10 +39,13 @@ function AiStatus() {
     title = "API offline";
     detail = "Start the backend";
   } else if (status) {
+    const claude = status.provider === "anthropic";
     if (status.available && status.model_installed) {
-      led = "on"; title = "AI online"; detail = status.model;
+      led = "on"; title = "AI online"; detail = claude ? `Claude · ${status.model}` : status.model;
     } else if (!status.enabled) {
       led = "warn"; title = "Rules mode"; detail = "LLM disabled";
+    } else if (claude) {
+      led = "warn"; title = "Rules mode"; detail = "Add an Anthropic API key";
     } else {
       led = "warn"; title = "Rules mode";
       detail = status.available ? `Pull ${status.model}` : "Ollama not running";
@@ -79,7 +84,7 @@ function SignOut() {
     <button
       type="button"
       className="btn btn-ghost btn-sm"
-      onClick={() => { clearToken(); window.location.assign("/login"); }}
+      onClick={() => { clearToken(); clearMe(); window.location.assign("/login"); }}
     >
       <IconLogout />
       <span className="hide-sm">Sign out</span>
@@ -87,10 +92,26 @@ function SignOut() {
   );
 }
 
+function WhoAmI({ me }) {
+  if (!me || me.id === null) return null;
+  return (
+    <div className="small muted" style={{ textAlign: "center" }} title={me.email || ""}>
+      Signed in as <strong style={{ color: "var(--text)" }}>{me.name}</strong>
+      {me.role === "admin" ? " · admin" : ""}
+    </div>
+  );
+}
+
 export default function Shell({ children }) {
   const path = usePathname();
-  const isActive = (href) => (href === "/" ? path === "/" : path.startsWith(href));
   if (path === "/login") return <ToastProvider>{children}</ToastProvider>;
+  return <AppShell path={path}>{children}</AppShell>;
+}
+
+function AppShell({ path, children }) {
+  const me = useMe();
+  const isActive = (href) => (href === "/" ? path === "/" : path.startsWith(href));
+  const nav = isAdmin(me) ? [...NAV, ...ADMIN_NAV] : NAV;
   return (
     <ToastProvider>
       <div className="shell">
@@ -103,7 +124,7 @@ export default function Shell({ children }) {
             </div>
           </Link>
           <nav className="nav">
-            {NAV.map(({ href, label, icon: Icon }) => (
+            {nav.map(({ href, label, icon: Icon }) => (
               <Link key={href} href={href} className={isActive(href) ? "active" : ""} title={label}>
                 <Icon />
                 <span>{label}</span>
@@ -111,6 +132,7 @@ export default function Shell({ children }) {
             ))}
           </nav>
           <div className="sidebar-foot">
+            <WhoAmI me={me} />
             <AiStatus />
             <div className="row" style={{ justifyContent: "center" }}>
               <ThemeToggle />

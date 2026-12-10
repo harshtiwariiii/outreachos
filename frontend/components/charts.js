@@ -320,3 +320,43 @@ export function SplitBar({ parts }) {
     </div>
   );
 }
+
+/* ------------------------------------------------------------------ reply rate by stage */
+// Single measure (reply rate) per ordinal band. The bar scale is a fixed 0–100 %
+// so bands are compared honestly; colour is the validated stage ramp, and every
+// row carries its numbers as text ("2 of 3"), so colour is never the only cue.
+export function RateByStage({ bands }) {
+  const [hover, setHover] = useState(null);
+  return (
+    <div className="funnel" role="list" aria-label="Reply rate by intent stage at send time">
+      {bands.map((b, i) => {
+        const pctValue = b.reply_rate === null ? 0 : Math.round(b.reply_rate * 100);
+        const text = b.delivered ? `${pctValue}% · ${b.replied} of ${b.delivered}` : "no emails sent";
+        return (
+          <div
+            key={b.stage}
+            className="funnel-row"
+            role="listitem"
+            style={{ gridTemplateColumns: "150px 1fr 104px" }}
+            onMouseEnter={() => setHover(b.stage)}
+            onMouseLeave={() => setHover(null)}
+            title={`${STAGE_LABEL[b.stage]} (score ${b.min_score}–${b.max_score}): ${text}`}
+          >
+            <span className="label truncate">
+              {STAGE_LABEL[b.stage]} <span className="subtle tabular">{b.min_score}–{b.max_score}</span>
+            </span>
+            <div className="funnel-track" style={{ height: 14, background: "var(--grid)", borderRadius: "0 4px 4px 0" }}>
+              {b.delivered > 0 && (
+                <div
+                  className={`funnel-bar mark ${hover && hover !== b.stage ? "dim" : ""}`}
+                  style={{ width: `${pctValue}%`, background: `var(--stage-${i + 1})` }}
+                />
+              )}
+            </div>
+            <span className={`val small ${b.delivered ? "" : "subtle"}`} style={{ fontWeight: b.delivered ? 650 : 400 }}>{text}</span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}

@@ -78,12 +78,16 @@ async function downloadExport() {
 
 export const api = {
   authStatus: () => request("/api/auth/status"),
-  login: (password) => request("/api/auth/login", { method: "POST", body: { password } }),
+  login: (password, email) => request("/api/auth/login", { method: "POST", body: { password, email: email || null } }),
+  me: () => request("/api/auth/me"),
   downloadExport,
   status: () => request("/api/system/status"),
   meta: () => request("/api/system/meta"),
   seed: () => request("/api/system/seed", { method: "POST" }),
-  dashboard: () => request("/api/dashboard"),
+  saveWeights: (weights) => request("/api/system/weights", { method: "PUT", body: { weights } }),
+  resetWeights: () => request("/api/system/weights", { method: "DELETE" }),
+  runDaily: () => request("/api/system/run-daily", { method: "POST" }),
+  dashboard: (params = {}) => request(`/api/dashboard${qs(params)}`),
 
   accounts: (params = {}) => request(`/api/accounts${qs(params)}`),
   account: (id) => request(`/api/accounts/${id}`),
@@ -94,6 +98,10 @@ export const api = {
   analyzeAll: (body = {}) => request("/api/accounts/analyze-all", { method: "POST", body }),
   analyses: (id) => request(`/api/accounts/${id}/analyses`),
   importCsv: (csv) => request("/api/accounts/import", { method: "POST", body: { csv } }),
+  refreshAllSignals: (params = {}) => request(`/api/accounts/refresh-signals${qs(params)}`, { method: "POST" }),
+  refreshSignals: (id) => request(`/api/accounts/${id}/signals/refresh`, { method: "POST" }),
+  enrichPreview: (website) => request("/api/accounts/enrich-preview", { method: "POST", body: { website } }),
+  enrich: (id, overwrite = false) => request(`/api/accounts/${id}/enrich`, { method: "POST", body: { overwrite } }),
 
   addContact: (id, data) => request(`/api/accounts/${id}/contacts`, { method: "POST", body: data }),
   deleteContact: (id, cid) => request(`/api/accounts/${id}/contacts/${cid}`, { method: "DELETE" }),
@@ -107,6 +115,14 @@ export const api = {
   generateEmail: (data) => request("/api/outreach/generate", { method: "POST", body: data }),
   updateEmail: (id, data) => request(`/api/outreach/emails/${id}`, { method: "PATCH", body: data }),
   deleteEmail: (id) => request(`/api/outreach/emails/${id}`, { method: "DELETE" }),
+  followUp: (id, tone) => request(`/api/outreach/emails/${id}/follow-up`, { method: "POST", body: { tone } }),
+  sendEmail: (id) => request(`/api/outreach/emails/${id}/send`, { method: "POST" }),
+  checkReplies: () => request("/api/outreach/check-replies", { method: "POST" }),
+
+  users: () => request("/api/users"),
+  createUser: (data) => request("/api/users", { method: "POST", body: data }),
+  updateUser: (id, data) => request(`/api/users/${id}`, { method: "PATCH", body: data }),
+  deleteUser: (id) => request(`/api/users/${id}`, { method: "DELETE" }),
 
   intentWorkflow: (data) => request("/api/intent/workflow", { method: "POST", body: data }),
   quickOutreach: (data) => request("/api/outreach", { method: "POST", body: data }),

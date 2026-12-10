@@ -172,7 +172,8 @@ def seed(db: Session, analyze: bool = True, use_llm: bool = False) -> int:
                 db, account, contact, tone="professional", focus=None, use_llm=use_llm
             )
             email.status = status
-            if sent_days_ago is not None:  # sent, then possibly an outcome
+            if sent_days_ago is not None:  # drafted, sent, then possibly an outcome
+                email.created_at = _ago(sent_days_ago + 1)
                 email.sent_at = _ago(sent_days_ago)
                 email.sent_via = "manual"
                 latest = account.latest_analysis

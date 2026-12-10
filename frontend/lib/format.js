@@ -30,6 +30,21 @@ export const SIGNAL_LABEL = {
 
 export const ENGINE_LABEL = { llm: "AI", heuristic: "Rules", mixed: "AI + rules" };
 
+export const EMAIL_STATUS_LABEL = {
+  draft: "Draft",
+  approved: "Approved",
+  sent: "Sent",
+  replied: "Replied",
+  meeting_booked: "Meeting booked",
+  no_reply: "No reply",
+  bounced: "Bounced",
+};
+
+// Statuses an email reaches after it was sent
+export const OUTCOMES = ["replied", "meeting_booked", "no_reply", "bounced"];
+
+export const pct = (rate) => (rate === null || rate === undefined ? "—" : `${Math.round(rate * 100)}%`);
+
 const rtf = typeof Intl !== "undefined" ? new Intl.RelativeTimeFormat("en", { numeric: "auto" }) : null;
 
 export function timeAgo(value) {

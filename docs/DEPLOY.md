@@ -10,10 +10,10 @@ The app ends up as three free services, all signed in with your GitHub account:
 
 Allow about 15–20 minutes. No credit card is needed for the free tiers.
 
-> **AI on the free tier:** free hosts have no GPU, so the hosted app runs the agents in **rules mode**.
-> Scoring, research briefs and emails all still work, using the transparent formulas shown on the
-> *How scoring works* page. The sidebar will say "Rules mode". For full AI, run the app locally with
-> Ollama.
+> **AI on the free tier:** free hosts have no GPU, so the hosted app uses the **Claude API** for AI
+> (step 6 below, optional). Without an API key it runs in **rules mode**: scoring, research briefs
+> and emails all still work, using the transparent formulas shown on the *How scoring works* page,
+> and the sidebar says "Rules mode".
 
 ---
 
@@ -35,6 +35,7 @@ Allow about 15–20 minutes. No credit card is needed for the free tiers.
    - `APP_PASSWORD`: choose a password. This is what you'll give management to sign in.
      Use something long, not a password you use elsewhere.
    - `CORS_ORIGINS`: leave empty for now. You'll fill it in at step 4.
+   - `ANTHROPIC_API_KEY`: optional — leave empty for now (see step 6).
 4. Click **Apply** and wait for the deploy to finish (a few minutes).
 5. Copy the service URL at the top of the page, e.g. `https://outreachos-api.onrender.com`.
    Open `<that URL>/health` in a browser. You should see `{"status":"ok",...}`.
@@ -64,6 +65,59 @@ That's it. Share the Vercel URL and the password with your team.
 
 ---
 
+## 6. Optional: turn on AI (Claude API)
+
+1. Create an API key at <https://platform.claude.com> (API keys). Usage is billed per request;
+   set a monthly spend limit in the console if you want a hard cap.
+2. In Render, open `outreachos-api` → **Environment** and add `ANTHROPIC_API_KEY` with the key.
+   `LLM_PROVIDER=anthropic` is already set by `render.yaml`. Save; Render redeploys.
+3. The sidebar now says **AI online · Claude**. Re-run the analysis on an account to see AI scores.
+
+To change the model or how hard it thinks, set `ANTHROPIC_MODEL` (default `claude-opus-5-5`) or
+`ANTHROPIC_EFFORT` (`low` by default; `medium` / `high` think longer and cost more).
+
+## 7. Optional: send email and detect replies
+
+With these settings, approved emails get a **Send now** button and replies are found
+automatically. Example for Gmail / Google Workspace (create an *app password* first:
+Google Account → Security → 2-Step Verification → App passwords):
+
+| Key | Value |
+| --- | --- |
+| `SMTP_HOST` | `smtp.gmail.com` |
+| `SMTP_PORT` | `587` |
+| `SMTP_USERNAME` | your email address |
+| `SMTP_PASSWORD` | the app password |
+| `SMTP_FROM_NAME` | your name (optional) |
+| `IMAP_HOST` | `imap.gmail.com` (for reply detection) |
+
+Add them in Render → **Environment**. Send only to people you have a legitimate reason to
+contact, and follow the email rules that apply to you (e.g. include a way to opt out).
+
+## 8. Optional: keep the API awake and run the daily job
+
+The repository has two scheduled GitHub Actions:
+
+- **Keep API awake** pings `/health` every 10 minutes, so the first visit is never slow. It works
+  without any setup.
+- **Daily signals and replies** finds new job-board and news signals for every account, checks
+  for replies (when IMAP is set) and re-scores changed accounts, every day at 07:00 IST. It needs
+  one secret: in GitHub, open the repository → **Settings → Secrets and variables → Actions →
+  New repository secret**, name it `APP_PASSWORD` and paste the app's access password.
+
+If your API URL differs from `https://outreachos-api-gkmn.onrender.com`, add a repository
+**variable** named `API_URL` with your Render URL. GitHub pauses scheduled workflows after 60
+days without commits; re-enable them from the **Actions** tab.
+
+## 9. Team accounts
+
+Signed in with the access password, open **Team** in the sidebar and add each rep with their own
+email and a temporary password. They sign in with their email; you can still use the access
+password (it signs in as an admin). Reps can work every account but can't manage the team or the
+scoring weights.
+
+---
+
 ## Good to know
 
 - **First load can take about a minute.** Render's free plan sleeps after 15 minutes without
@@ -83,3 +137,6 @@ That's it. Share the Vercel URL and the password with your team.
 | Sign-in page spins, then errors | `CORS_ORIGINS` in Render must exactly match the Vercel URL (`https://`, no trailing slash) |
 | Render deploy fails at start | Check `DATABASE_URL` is the full Neon string, including `?sslmode=require` |
 | "Too many failed attempts" | Wait 15 minutes. Failed sign-ins are rate-limited to stop password guessing |
+| Sidebar says "Add an Anthropic API key" | Set `ANTHROPIC_API_KEY` in Render → Environment (step 6), or ignore it to stay in rules mode |
+| "Send now" fails | Check the SMTP values; Gmail needs an app password, not your normal password |
+| Daily job is skipped | Add the `APP_PASSWORD` repository secret (step 8) |

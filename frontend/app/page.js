@@ -2,12 +2,14 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useState } from "react";
 import { api } from "@/lib/api";
-import { fmt, timeAgo } from "@/lib/format";
-import { BarList, SplitBar, StageFunnel, TrendChart } from "@/components/charts";
+import { fmt, pct, timeAgo } from "@/lib/format";
+import { useMe } from "@/lib/user";
+import { BarList, RateByStage, SplitBar, StageFunnel, TrendChart } from "@/components/charts";
 import {
   IconArrowRight, IconBolt, IconBuilding, IconClock, IconDownload, IconFlame, IconMail,
-  IconRadar, IconRefresh, IconSend, IconSparkle, IconTarget,
+  IconRadar, IconRefresh, IconReply, IconSend, IconSparkle, IconTarget,
 } from "@/components/Icons";
 import {
   Button, EmptyState, ErrorBanner, PriorityTag, ScoreBadge, Skeleton, StageBadge, useAction, useLoad,
@@ -18,6 +20,7 @@ const ACTIVITY_ICON = {
   analysis: [IconSparkle, ""],
   email_drafted: [IconMail, "neutral"],
   email_sent: [IconSend, "good"],
+  email_replied: [IconReply, "good"],
   account: [IconBuilding, "neutral"],
 };
 
@@ -42,8 +45,14 @@ function DashboardSkeleton() {
 
 export default function DashboardPage() {
   const router = useRouter();
-  const { data, error, loading, reload } = useLoad(() => api.dashboard());
+  const me = useMe();
+  const [scope, setScope] = useState("");
+  const { data, error, loading, reload } = useLoad(() => api.dashboard({ owner: scope }), [scope]);
   const { busy, run } = useAction();
+  const findSignals = () =>
+    run("signals", () => api.refreshAllSignals({ owner: scope }), (r) =>
+      r.added ? `Found ${r.added} new signal(s) across ${r.accounts} account(s) – re-score to update intent` : "No new signals found"
+    ).then(reload);
 
   const seed = () => run("seed", () => api.seed(), (r) => `Loaded ${r.created} demo accounts`).then(reload);
   const analyzeStale = () =>
@@ -55,10 +64,17 @@ export default function DashboardPage() {
     <div className="page-head">
       <div>
         <h1>Pipeline overview</h1>
-        <p>Live buyer intent, AI research and outreach across every tracked account.</p>
+        <p>Live buyer intent, AI research and outreach across {scope ? "your" : "every tracked"} account{scope ? "s" : ""}.</p>
       </div>
-      {data?.accounts > 0 && (
+      {(data?.accounts > 0 || scope) && (
         <div className="actions">
+          {me && me.id !== null && (
+            <div className="segmented" role="group" aria-label="Whose accounts">
+              <button type="button" className={!scope ? "on" : ""} onClick={() => setScope("")}>All accounts</button>
+              <button type="button" className={scope === "me" ? "on" : ""} onClick={() => setScope("me")}>My accounts</button>
+            </div>
+          )}
+          <Button icon={IconRadar} busy={busy === "signals"} onClick={findSignals}>Find new signals</Button>
           <Button icon={IconDownload} busy={busy === "export"} onClick={() => run("export", api.downloadExport, "Export downloaded")}>Export CSV</Button>
           <Button icon={IconRefresh} busy={busy === "analyze"} onClick={analyzeStale}>Re-score stale accounts</Button>
           <Link className="btn btn-primary" href="/accounts?new=1"><IconBuilding /> Add account</Link>
@@ -73,6 +89,15 @@ export default function DashboardPage() {
         {head}
         <ErrorBanner error={error} onRetry={reload} />
         {loading && <DashboardSkeleton />}
+      </div>
+    );
+  }
+
+  if (data.accounts === 0 && scope) {
+    return (
+      <div className="page">
+        {head}
+        <div className="card"><EmptyState icon={IconBuilding} title="No accounts assigned to you">Ask an admin to assign accounts, or add one — new accounts you create are yours.</EmptyState></div>
       </div>
     );
   }
@@ -101,7 +126,8 @@ export default function DashboardPage() {
   }
 
   const roi = data.roi;
-  const sentPct = data.emails ? Math.round((data.emails_sent / data.emails) * 100) : 0;
+  const results = data.outreach_results;
+  const pipe = data.email_pipeline;
 
   return (
     <div className="page">
@@ -116,7 +142,9 @@ export default function DashboardPage() {
           <Kpi icon={IconBuilding} label="Accounts tracked" value={fmt(data.accounts)} sub={`${data.analyzed_accounts} scored · ${data.contacts} contacts`} />
           <Kpi icon={IconTarget} label="Avg. intent score" value={data.avg_intent_score ?? "—"} sub="across scored accounts" />
           <Kpi icon={IconFlame} label="Hot accounts" value={fmt(data.hot_accounts)} sub={`intent score ≥ ${data.hot_threshold}`} />
-          <Kpi icon={IconSend} label="Emails sent" value={fmt(data.emails_sent)} sub={`${data.emails} drafted · ${sentPct}% sent`} />
+          <Kpi icon={IconSend} label="Emails sent" value={fmt(data.emails_sent)} sub={`${data.emails} drafted in total`} />
+          <Kpi icon={IconReply} label="Reply rate" value={pct(results.reply_rate)}
+            sub={results.delivered ? `${results.replied} of ${results.delivered} delivered · ${results.meetings} meeting(s)` : "no emails delivered yet"} />
         </div>
 
         <div className="grid grid-3-1">
@@ -170,9 +198,11 @@ export default function DashboardPage() {
               <div className="card-body">
                 <SplitBar
                   parts={[
-                    { label: "Draft", value: data.email_pipeline.draft, color: "var(--stage-1)" },
-                    { label: "Approved", value: data.email_pipeline.approved, color: "var(--stage-3)" },
-                    { label: "Sent", value: data.email_pipeline.sent, color: "var(--stage-4)" },
+                    { label: "Draft", value: pipe.draft, color: "var(--stage-1)" },
+                    { label: "Approved", value: pipe.approved, color: "var(--stage-2)" },
+                    { label: "Awaiting reply", value: pipe.sent, color: "var(--stage-3)" },
+                    { label: "Replied", value: pipe.replied + pipe.meeting_booked, color: "var(--stage-4)" },
+                    { label: "No reply / bounced", value: pipe.no_reply + pipe.bounced, color: "var(--chart-neutral)" },
                   ]}
                 />
               </div>
@@ -206,6 +236,39 @@ export default function DashboardPage() {
               </div>
             </section>
           </div>
+        </div>
+
+        <div className="grid grid-3-1">
+          <section className="card">
+            <div className="card-head">
+              <h2>Does the intent score predict replies?</h2>
+              <span className="hint">Reply rate by score when each email was sent</span>
+            </div>
+            <div className="card-body">
+              {results.scored_sends === 0 ? (
+                <p className="muted small">Mark sent emails as replied, meeting booked or no reply, and this chart shows whether high-intent accounts really answer more often.</p>
+              ) : (
+                <>
+                  <RateByStage bands={results.by_score} />
+                  <p className="small subtle" style={{ marginTop: 14 }}>
+                    Based on {results.scored_sends} delivered email{results.scored_sends === 1 ? "" : "s"}.
+                    {results.scored_sends < 30 && " Too few to draw conclusions yet — the pattern becomes meaningful after about 30 sends."}
+                  </p>
+                </>
+              )}
+            </div>
+          </section>
+          <section className="card">
+            <div className="card-head"><h2>Outreach results</h2><Link href="/outreach" className="small">Open outbox</Link></div>
+            <div className="card-body">
+              <dl className="kv">
+                <dt>Delivered</dt><dd className="tabular">{results.delivered}</dd>
+                <dt>Replies</dt><dd className="tabular">{results.replied} <span className="subtle">({pct(results.reply_rate)})</span></dd>
+                <dt>Meetings</dt><dd className="tabular">{results.meetings} <span className="subtle">({pct(results.meeting_rate)})</span></dd>
+                <dt>Bounced</dt><dd className="tabular">{results.bounced}</dd>
+              </dl>
+            </div>
+          </section>
         </div>
 
         <div className="grid grid-2">
