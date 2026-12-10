@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from sqlalchemy.types import TypeDecorator
 
@@ -28,6 +28,30 @@ class UTCDateTime(TypeDecorator):
         return value.replace(tzinfo=timezone.utc) if value is not None else value
 
 
+class User(Base):
+    """A team member who signs in with their own email and password."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(254), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    password_hash: Mapped[str] = mapped_column(String(300))
+    role: Mapped[str] = mapped_column(String(20), default="rep")  # admin | rep
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class AppSetting(Base):
+    """Small key/value store for settings edited in the UI (e.g. signal weights)."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
 class Account(Base):
     __tablename__ = "accounts"
 
@@ -38,8 +62,12 @@ class Account(Base):
     size: Mapped[str | None] = mapped_column(String(50))
     location: Mapped[str | None] = mapped_column(String(120))
     description: Mapped[str | None] = mapped_column(Text)
+    # Public job-board slug (Greenhouse / Lever) used by the hiring-signal connector
+    job_board: Mapped[str | None] = mapped_column(String(100))
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
+    owner: Mapped[Optional["User"]] = relationship()
     contacts: Mapped[list["Contact"]] = relationship(
         back_populates="account", cascade="all, delete-orphan", order_by="Contact.id"
     )
@@ -97,10 +125,17 @@ class Signal(Base):
     type: Mapped[str] = mapped_column(String(50), index=True)
     detail: Mapped[str] = mapped_column(Text)
     source: Mapped[str | None] = mapped_column(String(120))
+    url: Mapped[str | None] = mapped_column(String(500))
+    # Set for signals found by a connector, so the same event is never added twice
+    external_id: Mapped[str | None] = mapped_column(String(300))
     occurred_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
     account: Mapped[Account] = relationship(back_populates="signals")
+
+    @property
+    def automatic(self) -> bool:
+        return self.external_id is not None
 
 
 class Analysis(Base):
@@ -147,6 +182,17 @@ class OutreachEmail(Base):
     engine: Mapped[str] = mapped_column(String(20), default="heuristic")
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     sent_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    # Follow-ups point at the email they follow up on; step 1 is the first touch
+    parent_id: Mapped[int | None] = mapped_column(
+        ForeignKey("outreach_emails.id", ondelete="SET NULL")
+    )
+    step: Mapped[int | None] = mapped_column(Integer, default=1)
+    # Intent score when the email went out – lets the dashboard check whether
+    # higher scores really get more replies
+    score_at_send: Mapped[int | None] = mapped_column(Integer)
+    sent_via: Mapped[str | None] = mapped_column(String(20))  # manual | smtp
+    message_id: Mapped[str | None] = mapped_column(String(300))
+    outcome_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
     account: Mapped[Account] = relationship(back_populates="emails")
     contact: Mapped[Contact | None] = relationship()

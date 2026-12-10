@@ -14,10 +14,11 @@ from sqlalchemy.orm import Session
 from .. import models
 from ..agents import rag
 from ..agents.heuristics import public_signals
-from ..agents.outreach_agent import run_outreach
+from ..agents.outreach_agent import run_follow_up, run_outreach
 from ..agents.research_agent import run_research
 from ..agents.scoring_agent import run_scoring
 from ..core.config import settings
+from . import scoring_config
 
 
 def account_profile(account: models.Account) -> dict[str, Any]:
@@ -56,6 +57,7 @@ def analyze_account(
     db: Session, account: models.Account, use_llm: bool = True
 ) -> models.Analysis:
     started = time.perf_counter()
+    scoring_config.load(db)  # weights edited in the UI
     profile = account_profile(account)
     signals = signal_dicts(account)
 
@@ -73,7 +75,7 @@ def analyze_account(
         **research,
         **scoring,
         engine=engine,
-        model=settings.ollama_model if engine != "heuristic" else None,
+        model=model_name() if engine != "heuristic" else None,
         context_chunks_used=len(context),
         duration_ms=int((time.perf_counter() - started) * 1000),
     )
@@ -83,17 +85,16 @@ def analyze_account(
     return analysis
 
 
-def generate_email(
-    db: Session,
-    account: models.Account,
-    contact: models.Contact | None,
-    tone: str,
-    focus: str | None,
-    use_llm: bool = True,
-) -> models.OutreachEmail:
+def model_name() -> str:
+    return settings.anthropic_model if settings.provider == "anthropic" else settings.ollama_model
+
+
+def email_context(
+    account: models.Account, contact: models.Contact | None, focus: str | None
+) -> dict[str, Any]:
     latest = account.latest_analysis
     signals = public_signals(signal_dicts(account))
-    ctx: dict[str, Any] = {
+    return {
         "company": account.name,
         "industry": account.industry,
         "company_overview": latest.company_overview if latest else account.description,
@@ -105,6 +106,41 @@ def generate_email(
         "contact_title": contact.title if contact else None,
         "focus": focus,
     }
+
+
+def generate_follow_up(
+    db: Session, parent: models.OutreachEmail, tone: str, use_llm: bool = True
+) -> models.OutreachEmail:
+    step = (parent.step or 1) + 1
+    ctx = email_context(parent.account, parent.contact, None)
+    result, engine = run_follow_up(
+        ctx, {"subject": parent.subject, "body": parent.body}, step, tone, use_llm=use_llm
+    )
+    email = models.OutreachEmail(
+        account_id=parent.account_id,
+        contact_id=parent.contact_id,
+        parent_id=parent.id,
+        step=step,
+        subject=result["subject"],
+        body=result["body"],
+        tone=tone,
+        engine=engine,
+    )
+    db.add(email)
+    db.commit()
+    db.refresh(email)
+    return email
+
+
+def generate_email(
+    db: Session,
+    account: models.Account,
+    contact: models.Contact | None,
+    tone: str,
+    focus: str | None,
+    use_llm: bool = True,
+) -> models.OutreachEmail:
+    ctx = email_context(account, contact, focus)
     result, engine = run_outreach(ctx, tone, use_llm=use_llm)
     email = models.OutreachEmail(
         account_id=account.id,

@@ -7,8 +7,9 @@ from fastapi.middleware.cors import CORSMiddleware
 from . import models  # noqa: F401  (registers tables)
 from .core.auth import require_auth
 from .core.config import settings
-from .db import init_db
-from .routers import accounts, auth, dashboard, intent, outreach, system
+from .db import SessionLocal, init_db
+from .routers import accounts, auth, dashboard, intent, outreach, system, users
+from .services import scoring_config
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
@@ -16,14 +17,17 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(messag
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_db()
+    with SessionLocal() as db:
+        scoring_config.load(db)
     yield
 
 
 app = FastAPI(
     title="OutreachOS API",
     description=(
-        "AI-powered outbound platform: capture buyer signals, research accounts with a "
-        "local LLM + RAG, score intent and generate personalised outreach."
+        "AI-powered outbound platform: collect buyer signals, research accounts with an "
+        "LLM (local Ollama or the Claude API) + RAG, score intent, generate personalised "
+        "outreach and track replies."
     ),
     version=settings.version,
     lifespan=lifespan,
@@ -50,3 +54,4 @@ app.include_router(outreach.router, prefix="/api/outreach", tags=["outreach"], d
 app.include_router(intent.router, prefix="/api/intent", tags=["intent"], dependencies=protected)
 app.include_router(dashboard.router, prefix="/api/dashboard", tags=["dashboard"], dependencies=protected)
 app.include_router(system.router, prefix="/api/system", tags=["system"], dependencies=protected)
+app.include_router(users.router, prefix="/api/users", tags=["users"], dependencies=protected)

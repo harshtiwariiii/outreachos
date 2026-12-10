@@ -4,7 +4,9 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 Tone = Literal["professional", "friendly", "direct"]
-EmailStatus = Literal["draft", "approved", "sent"]
+EmailStatus = Literal["draft", "approved", "sent", "replied", "meeting_booked", "no_reply", "bounced"]
+# statuses an email can only reach after it was sent
+OUTCOME_STATUSES = ("replied", "meeting_booked", "no_reply", "bounced")
 
 
 # ---------- Persisted outreach ----------
@@ -38,6 +40,21 @@ class EmailRead(BaseModel):
     engine: str
     created_at: datetime
     sent_at: datetime | None = None
+    parent_id: int | None = None
+    step: int = 1
+    score_at_send: int | None = None
+    sent_via: str | None = None
+    outcome_at: datetime | None = None
+
+
+class FollowUpRequest(BaseModel):
+    tone: Tone = "professional"
+
+
+class CheckRepliesResponse(BaseModel):
+    checked: int
+    replied: int
+    bounced: int
 
 
 # ---------- Stateless playground endpoints (original prototype API) ----------

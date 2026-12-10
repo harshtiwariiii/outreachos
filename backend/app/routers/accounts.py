@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from .. import models
 from ..agents import rag
+from ..core.auth import CurrentUser, current_user
 from ..db import get_db
 from ..schemas.account import (
     AccountCreate,
@@ -19,31 +20,53 @@ from ..schemas.account import (
     BulkAnalyzeItem,
     BulkAnalyzeRequest,
     BulkAnalyzeResponse,
+    BulkRefreshResponse,
     ContactCreate,
     ContactRead,
+    EnrichPreview,
+    EnrichPreviewRequest,
+    EnrichRequest,
+    EnrichResponse,
     ImportRequest,
     ImportResponse,
     KnowledgeCreate,
     KnowledgeRead,
+    RefreshSignalsResponse,
     SignalCreate,
     SignalRead,
     Stage,
 )
-from ..services import pipeline
-from .deps import SUMMARY_LOAD, account_next_action, get_account_or_404, to_detail, to_summary
+from ..services import enrich, net, pipeline, signal_sources
+from .deps import (
+    SUMMARY_LOAD,
+    account_next_action,
+    get_account_or_404,
+    owner_filter,
+    to_detail,
+    to_summary,
+)
 
 router = APIRouter()
 
 
 # ---------------------------------------------------------------- accounts
+def _check_owner(db: Session, owner_id: int | None) -> None:
+    if owner_id is not None:
+        user = db.get(models.User, owner_id)
+        if user is None or not user.active:
+            raise HTTPException(status_code=422, detail="Owner must be an active team member")
+
+
 @router.get("", response_model=list[AccountSummary])
 def list_accounts(
     search: str | None = Query(default=None, max_length=100),
     stage: Stage | None = None,
     sort: Literal["intent", "recent", "name"] = "intent",
+    owner: str | None = Query(default=None, max_length=20),
     db: Session = Depends(get_db),
+    user: CurrentUser = Depends(current_user),
 ):
-    stmt = select(models.Account).options(*SUMMARY_LOAD)
+    stmt = owner_filter(select(models.Account).options(*SUMMARY_LOAD), owner, user)
     if search:
         like = f"%{search.strip()}%"
         stmt = stmt.where(or_(models.Account.name.ilike(like), models.Account.industry.ilike(like)))
@@ -61,8 +84,14 @@ def list_accounts(
 
 
 @router.post("", response_model=AccountDetail, status_code=status.HTTP_201_CREATED)
-def create_account(payload: AccountCreate, db: Session = Depends(get_db)):
-    account = models.Account(**payload.model_dump())
+def create_account(
+    payload: AccountCreate, db: Session = Depends(get_db), user: CurrentUser = Depends(current_user)
+):
+    data = payload.model_dump()
+    if data.get("owner_id") is None:
+        data["owner_id"] = user.id
+    _check_owner(db, data["owner_id"])
+    account = models.Account(**data)
     db.add(account)
     db.commit()
     db.refresh(account)
@@ -102,7 +131,7 @@ def analyze_all(payload: BulkAnalyzeRequest | None = None, db: Session = Depends
 
 
 EXPORT_COLUMNS = [
-    "name", "industry", "website", "size", "location", "description",
+    "name", "industry", "website", "size", "location", "description", "owner",
     "intent_score", "stage", "contacts", "signals", "emails", "next_action", "last_analyzed_at",
 ]
 IMPORT_COLUMNS = ["name", "industry", "website", "size", "location", "description"]
@@ -130,7 +159,7 @@ def export_accounts(db: Session = Depends(get_db)):
         writer.writerow(
             _csv_safe(v)
             for v in [
-                s.name, s.industry, s.website, s.size, s.location, s.description,
+                s.name, s.industry, s.website, s.size, s.location, s.description, s.owner_name,
                 s.intent_score, s.stage, s.contact_count, s.signal_count, s.email_count,
                 s.next_action.label if s.next_action else "",
                 s.last_analyzed_at.isoformat() if s.last_analyzed_at else "",
@@ -143,8 +172,36 @@ def export_accounts(db: Session = Depends(get_db)):
     )
 
 
+@router.post("/refresh-signals", response_model=BulkRefreshResponse)
+def refresh_all_signals(
+    owner: str | None = Query(default=None, max_length=20),
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(current_user),
+):
+    """Look for new hiring and news signals for every account (or one owner's)."""
+    accounts = db.scalars(owner_filter(select(models.Account).order_by(models.Account.id), owner, user)).all()
+    results = signal_sources.refresh_accounts(db, list(accounts))
+    out = [_refresh_response(r) for r in results]
+    return BulkRefreshResponse(accounts=len(out), added=sum(len(r.added) for r in out), results=out)
+
+
+@router.post("/enrich-preview", response_model=EnrichPreview)
+def enrich_preview(payload: EnrichPreviewRequest):
+    """Read a company website and suggest name, description and industry."""
+    try:
+        info = enrich.enrich_website(payload.website)
+    except net.FetchError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return EnrichPreview(
+        website=info.website, name=info.name, description=info.description,
+        industry=info.industry, title=info.title, engine=info.engine,
+    )
+
+
 @router.post("/import", response_model=ImportResponse)
-def import_accounts(payload: ImportRequest, db: Session = Depends(get_db)):
+def import_accounts(
+    payload: ImportRequest, db: Session = Depends(get_db), user: CurrentUser = Depends(current_user)
+):
     """Bulk-create accounts from CSV text. Needs a header row with at least `name`;
     other recognised columns: industry, website, size, location, description.
     Rows whose name already exists are skipped."""
@@ -169,6 +226,7 @@ def import_accounts(payload: ImportRequest, db: Session = Depends(get_db)):
             continue
         try:
             account = models.Account(**AccountCreate(**data).model_dump())
+            account.owner_id = user.id
         except ValidationError as exc:
             errors.append(f"Line {line_no}: {exc.errors()[0]['msg']}")
             continue
@@ -187,7 +245,12 @@ def get_account(account_id: int, db: Session = Depends(get_db)):
 @router.patch("/{account_id}", response_model=AccountDetail)
 def update_account(account_id: int, payload: AccountUpdate, db: Session = Depends(get_db)):
     account = get_account_or_404(db, account_id)
-    for key, value in payload.model_dump(exclude_unset=True).items():
+    changes = payload.model_dump(exclude_unset=True)
+    if changes.get("name") is None:
+        changes.pop("name", None)  # name can't be cleared
+    if "owner_id" in changes:
+        _check_owner(db, changes["owner_id"])
+    for key, value in changes.items():
         setattr(account, key, value)
     db.commit()
     db.refresh(account)
@@ -241,6 +304,21 @@ def add_signal(account_id: int, payload: SignalCreate, db: Session = Depends(get
     return signal
 
 
+def _refresh_response(result: signal_sources.RefreshResult) -> RefreshSignalsResponse:
+    return RefreshSignalsResponse(
+        account_id=result.account_id,
+        added=[SignalRead.model_validate(s) for s in result.added],
+        checked=result.checked,
+        errors=result.errors,
+    )
+
+
+@router.post("/{account_id}/signals/refresh", response_model=RefreshSignalsResponse)
+def refresh_signals(account_id: int, db: Session = Depends(get_db)):
+    """Look for new hiring (Greenhouse / Lever) and news signals for this account."""
+    return _refresh_response(signal_sources.refresh_account(db, get_account_or_404(db, account_id)))
+
+
 @router.delete("/{account_id}/signals/{signal_id}", status_code=204)
 def delete_signal(account_id: int, signal_id: int, db: Session = Depends(get_db)):
     _delete_child(db, models.Signal, account_id, signal_id)
@@ -263,6 +341,44 @@ def add_knowledge(account_id: int, payload: KnowledgeCreate, db: Session = Depen
 def delete_knowledge(account_id: int, doc_id: int, db: Session = Depends(get_db)):
     _delete_child(db, models.KnowledgeDoc, account_id, doc_id)
     return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- enrichment
+@router.post("/{account_id}/enrich", response_model=EnrichResponse)
+def enrich_account(account_id: int, payload: EnrichRequest | None = None, db: Session = Depends(get_db)):
+    """Read the account's website: fill in an empty description / industry and save
+    the page text to the knowledge base (replacing an earlier website snapshot)."""
+    payload = payload or EnrichRequest()
+    account = get_account_or_404(db, account_id)
+    if not account.website:
+        raise HTTPException(status_code=422, detail="Add the company website first")
+    try:
+        info = enrich.enrich_website(account.website)
+    except net.FetchError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    updated = []
+    for field in ("description", "industry"):
+        value = getattr(info, field)
+        if value and (payload.overwrite or not getattr(account, field)):
+            setattr(account, field, value)
+            updated.append(field)
+    title = f"Website – {info.host}"[:200]
+    for doc in list(account.documents):
+        if doc.title == title:
+            db.delete(doc)
+    db.commit()
+    doc = rag.add_document(db, account, title, info.text)
+    db.refresh(account)
+    return EnrichResponse(
+        account=to_detail(account),
+        preview=EnrichPreview(
+            website=info.website, name=info.name, description=info.description,
+            industry=info.industry, title=info.title, engine=info.engine,
+        ),
+        updated_fields=updated,
+        knowledge_doc_id=doc.id,
+    )
 
 
 def _delete_child(db: Session, model, account_id: int, child_id: int) -> None:

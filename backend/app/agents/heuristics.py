@@ -62,6 +62,34 @@ SIGNAL_TYPES: dict[str, dict[str, Any]] = {
     "other": {"label": "Other", "weight": 5, "pain": None},
 }
 
+MAX_SIGNAL_WEIGHT = 50
+
+# Weights edited on the "How scoring works" page. Loaded from the database by
+# services.scoring_config; empty means "use the defaults above".
+_weight_overrides: dict[str, int] = {}
+
+
+def default_weight(signal_type: str) -> int:
+    return SIGNAL_TYPES.get(signal_type, SIGNAL_TYPES["other"])["weight"]
+
+
+def signal_weight(signal_type: str) -> int:
+    key = signal_type if signal_type in SIGNAL_TYPES else "other"
+    return _weight_overrides.get(key, default_weight(key))
+
+
+def set_weight_overrides(weights: dict[str, int] | None) -> None:
+    _weight_overrides.clear()
+    for key, value in (weights or {}).items():
+        if key in SIGNAL_TYPES and isinstance(value, int) and 0 <= value <= MAX_SIGNAL_WEIGHT:
+            if value != default_weight(key):
+                _weight_overrides[key] = value
+
+
+def weight_overrides() -> dict[str, int]:
+    return dict(_weight_overrides)
+
+
 # Intent data the prospect doesn't know we have. It raises the score, but an
 # email must never quote it ("I saw you visited our pricing page" kills replies
 # and erodes trust) – only public events are fair game as an opener.
@@ -124,8 +152,7 @@ def rule_score(signals: list[dict[str, Any]], icp_fit_score: float = 0.0) -> int
     """Weighted, recency-decayed signal score plus an ICP-fit bonus (0..100)."""
     total = 0.0
     for s in signals:
-        meta = SIGNAL_TYPES.get(s.get("type", "other"), SIGNAL_TYPES["other"])
-        total += meta["weight"] * _recency_factor(s.get("occurred_at"))
+        total += signal_weight(s.get("type", "other")) * _recency_factor(s.get("occurred_at"))
     total += max(0.0, min(icp_fit_score, 1.0)) * ICP_BONUS_MAX
     return int(round(min(total, 100)))
 
@@ -197,14 +224,20 @@ def next_action(
         if signal_count == 0:
             return act("add_signals", "Add buyer signals", "No intent data yet – log a signal.", "low")
         return act("analyze", "Run AI analysis", "Signals are waiting to be scored.", "medium")
+    if "replied" in email_statuses:
+        return act("respond", "Respond to reply", "A prospect replied – answer personally.", "high")
     if latest_signal_at and latest_signal_at > analyzed_at:
         return act("reanalyze", "Re-analyze", "New signals since the last analysis.", "medium")
     if "approved" in email_statuses:
         return act("send", "Send approved email", "An approved draft is ready to go.", "high")
     if "draft" in email_statuses:
         return act("review", "Review draft", "An AI draft is waiting for approval.", "high")
-    if "sent" in email_statuses:
-        return act("follow_up", "Follow up", "Outreach sent – plan the next touch.", "medium")
+    if "meeting_booked" in email_statuses:
+        return act("meeting", "Prepare for meeting", "A meeting is booked – brief the AE.", "medium")
+    if "sent" in email_statuses or "no_reply" in email_statuses:
+        return act("follow_up", "Follow up", "No reply yet – draft the next touch.", "medium")
+    if "bounced" in email_statuses:
+        return act("fix_contact", "Fix bounced address", "An email bounced – find a new address.", "medium")
     if contact_count == 0:
         priority = "high" if high_intent else "low"
         return act("add_contact", "Add a decision maker", "No contacts on this account yet.", priority)
@@ -238,3 +271,34 @@ def template_email(ctx: dict[str, Any], tone: str = "professional") -> dict[str,
         f"Best,\nThe {settings.seller_company} team"
     )
     return {"subject": f"{company} + {settings.seller_company}: a quick idea", "body": body}
+
+
+def template_follow_up(
+    ctx: dict[str, Any], previous_subject: str, step: int, tone: str = "professional"
+) -> dict[str, str]:
+    """Rule-based follow-up used when the AI is offline. Step 2 is a short nudge;
+    step 3 and later politely close the loop."""
+    first_name = (ctx.get("contact_name") or "there").split(" ")[0]
+    company = ctx.get("company") or "your team"
+    pains = ctx.get("pain_points") or ["manual prospect research"]
+    pain = pains[0].rstrip(".")
+    greeting = f"{first_name}," if tone == "direct" else f"Hi {first_name},"
+    if step <= 2:
+        middle = (
+            f"Following up on my last note in case it got buried. Teams like {company} often "
+            f"mention {pain[0].lower() + pain[1:]} – if that is on your list this quarter, "
+            f"{settings.seller_company} could help.\n\n"
+            "Would a quick 15-minute call next week be useful?"
+        )
+    else:
+        middle = (
+            "I haven't heard back, so I'll assume the timing isn't right and close the loop "
+            "for now.\n\n"
+            "If improving outbound becomes a priority later, just reply to this email and I'll "
+            "pick it up from there."
+        )
+    subject = previous_subject if previous_subject.lower().startswith("re:") else f"Re: {previous_subject}"
+    body = f"{greeting}\n\n{middle}\n\nBest,\nThe {settings.seller_company} team"
+    return {"subject": subject[:300], "body": body}
+
+

@@ -105,15 +105,23 @@ def test_dashboard_management_metrics(client):
     client.post("/api/system/seed")
     dash = client.get("/api/dashboard").json()
 
-    assert dash["email_pipeline"] == {"draft": 1, "approved": 1, "sent": 1}
-    assert dash["emails_sent"] == 1
+    assert dash["email_pipeline"] == {
+        "draft": 1, "approved": 1, "sent": 0,
+        "replied": 1, "meeting_booked": 1, "no_reply": 1, "bounced": 0,
+    }
+    assert dash["emails_sent"] == 3
+    results = dash["outreach_results"]
+    assert (results["delivered"], results["replied"], results["meetings"]) == (3, 2, 1)
+    assert results["reply_rate"] == round(2 / 3, 3)
+    assert results["scored_sends"] == 3
+    assert sum(b["delivered"] for b in results["by_score"]) == 3
     roi = dash["roi"]
     expected = (roi["research_runs"] * roi["minutes_per_research"]
                 + roi["emails_generated"] * roi["minutes_per_email"]) / 60
     assert roi["hours_saved"] == round(expected, 1)
 
     assert len(dash["weekly"]) == 8
-    assert sum(w["emails_sent"] for w in dash["weekly"]) == 1
+    assert sum(w["emails_sent"] for w in dash["weekly"]) == 3
     assert sum(m["count"] for m in dash["signal_mix"]) == dash["signals"]
 
     priorities = [i["next_action"]["priority"] for i in dash["action_queue"]]

@@ -34,14 +34,16 @@ class AccountBase(BaseModel):
     size: str | None = Field(default=None, max_length=50)
     location: str | None = Field(default=None, max_length=120)
     description: str | None = Field(default=None, max_length=5000)
+    job_board: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
 
-    _clean = field_validator("industry", "website", "size", "location", "description", mode="before")(
-        _blank_to_none
-    )
+    _clean = field_validator(
+        "industry", "website", "size", "location", "description", "job_board", mode="before"
+    )(_blank_to_none)
 
 
 class AccountCreate(AccountBase):
-    pass
+    # Defaults to the signed-in team member
+    owner_id: int | None = None
 
 
 class AccountUpdate(BaseModel):
@@ -51,6 +53,10 @@ class AccountUpdate(BaseModel):
     size: str | None = Field(default=None, max_length=50)
     location: str | None = Field(default=None, max_length=120)
     description: str | None = Field(default=None, max_length=5000)
+    job_board: str | None = Field(default=None, max_length=100, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+    owner_id: int | None = None
+
+    _clean = field_validator("job_board", mode="before")(_blank_to_none)
 
 
 # ---------- Contacts ----------
@@ -89,8 +95,23 @@ class SignalRead(ORMModel):
     type: str
     detail: str
     source: str | None
+    url: str | None = None
     occurred_at: datetime | None
     created_at: datetime
+    automatic: bool = False  # found by a connector rather than typed in
+
+
+class RefreshSignalsResponse(BaseModel):
+    account_id: int
+    added: list[SignalRead]
+    checked: list[str]
+    errors: list[str]
+
+
+class BulkRefreshResponse(BaseModel):
+    accounts: int
+    added: int
+    results: list[RefreshSignalsResponse]
 
 
 # ---------- Analyses ----------
@@ -138,6 +159,8 @@ class AccountRead(ORMModel):
     size: str | None
     location: str | None
     description: str | None
+    job_board: str | None = None
+    owner_id: int | None = None
     created_at: datetime
 
 
@@ -149,6 +172,7 @@ class NextAction(BaseModel):
 
 
 class AccountSummary(AccountRead):
+    owner_name: str | None = None
     contact_count: int = 0
     signal_count: int = 0
     email_count: int = 0
@@ -192,3 +216,28 @@ class ImportResponse(BaseModel):
     created: int
     skipped: int
     errors: list[str]
+
+
+# ---------- Website enrichment ----------
+class EnrichPreviewRequest(BaseModel):
+    website: str = Field(min_length=3, max_length=300)
+
+
+class EnrichPreview(BaseModel):
+    website: str
+    name: str | None
+    description: str | None
+    industry: str | None
+    title: str
+    engine: str
+
+
+class EnrichRequest(BaseModel):
+    overwrite: bool = False  # replace description / industry that are already filled in
+
+
+class EnrichResponse(BaseModel):
+    account: AccountDetail
+    preview: EnrichPreview
+    updated_fields: list[str]
+    knowledge_doc_id: int

@@ -18,12 +18,12 @@ def _login(client, password):
 
 
 def test_open_when_no_password(client):
-    assert client.get("/api/auth/status").json() == {"required": False}
+    assert client.get("/api/auth/status").json() == {"required": False, "user_accounts": False}
     assert client.get("/api/accounts").status_code == 200
 
 
 def test_routes_require_token_when_password_set(client, locked):
-    assert client.get("/api/auth/status").json() == {"required": True}
+    assert client.get("/api/auth/status").json() == {"required": True, "user_accounts": False}
     assert client.get("/health").status_code == 200  # stays public for uptime checks
     for path in ["/api/accounts", "/api/dashboard", "/api/system/status", "/api/outreach/emails"]:
         assert client.get(path).status_code == 401, path

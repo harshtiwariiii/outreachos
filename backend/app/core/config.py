@@ -10,7 +10,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "OutreachOS"
-    version: str = "1.2.0"
+    version: str = "1.3.0"
 
     # Storage
     database_url: str = "sqlite:///./outreachos.db"
@@ -18,8 +18,19 @@ class Settings(BaseSettings):
     # Comma-separated list of allowed frontend origins
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
-    # Local LLM (Ollama)
+    # AI provider: "ollama" (local, private, free) or "anthropic" (hosted Claude API –
+    # works on free hosting where there is no GPU). Both fall back to rules on failure.
     llm_enabled: bool = True
+    llm_provider: str = "ollama"
+
+    # Claude API (LLM_PROVIDER=anthropic). The key can also come from the standard
+    # ANTHROPIC_API_KEY variable, which the SDK reads itself.
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-5-5"
+    # low | medium | high | xhigh | max – these are short structured-JSON tasks
+    anthropic_effort: str = "low"
+
+    # Local LLM (Ollama)
     ollama_base_url: str = "http://localhost:11434"
     ollama_model: str = "llama3.2:3b"
     embedding_model: str = "nomic-embed-text"
@@ -50,9 +61,43 @@ class Settings(BaseSettings):
     secret_key: str = ""  # signs login tokens; falls back to a hash of the password
     token_ttl_hours: int = 24 * 7
 
+    # Outbound HTTP (signal sources, website enrichment)
+    fetch_timeout_seconds: float = 10.0
+
+    # Sending approved emails over SMTP (e.g. Gmail with an app password)
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""  # defaults to SMTP_USERNAME
+    smtp_from_name: str = ""
+
+    # Reply / bounce detection over IMAP (defaults to the SMTP credentials)
+    imap_host: str = ""
+    imap_port: int = 993
+    imap_username: str = ""
+    imap_password: str = ""
+
     @property
     def auth_enabled(self) -> bool:
         return bool(self.app_password)
+
+    @property
+    def provider(self) -> str:
+        return (self.llm_provider or "ollama").strip().lower()
+
+    @property
+    def smtp_enabled(self) -> bool:
+        return bool(self.smtp_host and self.smtp_username and self.smtp_password)
+
+    @property
+    def sender_address(self) -> str:
+        return self.smtp_from or self.smtp_username
+
+    @property
+    def imap_enabled(self) -> bool:
+        return bool(self.imap_host and (self.imap_username or self.smtp_username)
+                    and (self.imap_password or self.smtp_password))
 
     @property
     def sqlalchemy_url(self) -> str:

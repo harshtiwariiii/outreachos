@@ -1,17 +1,18 @@
 from datetime import datetime, timedelta, timezone
 from typing import Literal
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
 from .. import models
-from ..agents.heuristics import SIGNAL_TYPES, STAGES
+from ..agents.heuristics import SIGNAL_TYPES, STAGE_THRESHOLDS, STAGES
+from ..core.auth import CurrentUser, current_user
 from ..core.config import settings
 from ..db import get_db
 from ..schemas.account import AccountSummary, NextAction, SignalRead
-from .deps import SUMMARY_LOAD, to_summary
+from .deps import SUMMARY_LOAD, owner_filter, to_summary
 
 router = APIRouter()
 
@@ -39,6 +40,32 @@ class EmailPipeline(BaseModel):
     draft: int
     approved: int
     sent: int
+    replied: int = 0
+    meeting_booked: int = 0
+    no_reply: int = 0
+    bounced: int = 0
+
+
+class ScoreBand(BaseModel):
+    stage: str
+    min_score: int
+    max_score: int
+    delivered: int
+    replied: int
+    reply_rate: float | None
+
+
+class OutreachResults(BaseModel):
+    """Did the outreach work – and do higher intent scores really get more replies?"""
+
+    delivered: int
+    replied: int
+    meetings: int
+    bounced: int
+    reply_rate: float | None
+    meeting_rate: float | None
+    by_score: list[ScoreBand]
+    scored_sends: int  # delivered emails with a recorded score at send time
 
 
 class Roi(BaseModel):
@@ -68,7 +95,7 @@ class WeekPoint(BaseModel):
 
 
 class ActivityItem(BaseModel):
-    kind: Literal["signal", "analysis", "email_drafted", "email_sent", "account"]
+    kind: Literal["signal", "analysis", "email_drafted", "email_sent", "email_replied", "account"]
     at: datetime
     account_id: int
     account_name: str
@@ -90,6 +117,7 @@ class DashboardStats(BaseModel):
     recent_signals: list[SignalWithAccount]
     signal_mix: list[SignalMix]
     email_pipeline: EmailPipeline
+    outreach_results: OutreachResults
     roi: Roi
     action_queue: list[ActionItem]
     weekly: list[WeekPoint]
@@ -101,11 +129,45 @@ def _week_start(dt: datetime) -> datetime:
     return day - timedelta(days=day.weekday())
 
 
+REPLIED = ("replied", "meeting_booked")
+
+
+def _rate(part: int, whole: int) -> float | None:
+    return round(part / whole, 3) if whole else None
+
+
+def outreach_results(emails: list[models.OutreachEmail]) -> OutreachResults:
+    delivered = [e for e in emails if e.sent_at is not None and e.status != "bounced"]
+    replied = [e for e in delivered if e.status in REPLIED]
+    meetings = [e for e in delivered if e.status == "meeting_booked"]
+    edges = [0, STAGE_THRESHOLDS["interest"], STAGE_THRESHOLDS["consideration"],
+             STAGE_THRESHOLDS["decision"], 101]
+    bands = []
+    for stage, lo, hi in zip(STAGES, edges, edges[1:], strict=False):
+        in_band = [e for e in delivered if e.score_at_send is not None and lo <= e.score_at_send < hi]
+        got = sum(1 for e in in_band if e.status in REPLIED)
+        bands.append(ScoreBand(stage=stage, min_score=lo, max_score=min(hi - 1, 100),
+                               delivered=len(in_band), replied=got, reply_rate=_rate(got, len(in_band))))
+    return OutreachResults(
+        delivered=len(delivered),
+        replied=len(replied),
+        meetings=len(meetings),
+        bounced=sum(1 for e in emails if e.status == "bounced"),
+        reply_rate=_rate(len(replied), len(delivered)),
+        meeting_rate=_rate(len(meetings), len(delivered)),
+        by_score=bands,
+        scored_sends=sum(b.delivered for b in bands),
+    )
+
+
 @router.get("", response_model=DashboardStats)
-def get_dashboard(db: Session = Depends(get_db)):
-    accounts = db.scalars(
-        select(models.Account).options(*SUMMARY_LOAD, selectinload(models.Account.documents))
-    ).all()
+def get_dashboard(
+    owner: str | None = Query(default=None, max_length=20),
+    db: Session = Depends(get_db),
+    user: CurrentUser = Depends(current_user),
+):
+    stmt = select(models.Account).options(*SUMMARY_LOAD, selectinload(models.Account.documents))
+    accounts = db.scalars(owner_filter(stmt, owner, user)).all()
     by_id = {a.id: a for a in accounts}
     summaries = [to_summary(a) for a in accounts]
     analyzed = [s for s in summaries if s.intent_score is not None]
@@ -131,7 +193,7 @@ def get_dashboard(db: Session = Depends(get_db)):
     )
 
     # --- email pipeline + ROI
-    status_counts = {"draft": 0, "approved": 0, "sent": 0}
+    status_counts = {s: 0 for s in EmailPipeline.model_fields}
     for e in emails:
         status_counts[e.status] = status_counts.get(e.status, 0) + 1
     minutes = (
@@ -201,6 +263,14 @@ def get_dashboard(db: Session = Depends(get_db)):
                     account_name=by_id[e.account_id].name, text=f"Sent “{e.subject}”",
                 )
             )
+        if e.outcome_at and e.status in REPLIED:
+            what = "Meeting booked" if e.status == "meeting_booked" else "Reply received"
+            activity.append(
+                ActivityItem(
+                    kind="email_replied", at=e.outcome_at, account_id=e.account_id,
+                    account_name=by_id[e.account_id].name, text=f"{what} on “{e.subject}”",
+                )
+            )
     activity.sort(key=lambda a: a.at, reverse=True)
 
     recent = sorted(signals, key=lambda s: s.created_at, reverse=True)[:6]
@@ -211,7 +281,7 @@ def get_dashboard(db: Session = Depends(get_db)):
         contacts=sum(len(a.contacts) for a in accounts),
         signals=len(signals),
         emails=len(emails),
-        emails_sent=status_counts["sent"],
+        emails_sent=sum(1 for e in emails if e.sent_at is not None),
         analyzed_accounts=len(analyzed),
         avg_intent_score=(
             round(sum(s.intent_score for s in analyzed) / len(analyzed), 1) if analyzed else None
@@ -230,6 +300,7 @@ def get_dashboard(db: Session = Depends(get_db)):
         ],
         signal_mix=signal_mix,
         email_pipeline=EmailPipeline(**status_counts),
+        outreach_results=outreach_results(emails),
         roi=Roi(
             research_runs=len(analyses),
             emails_generated=len(emails),

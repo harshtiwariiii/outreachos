@@ -44,7 +44,7 @@ DEMO_ACCOUNTS = [
             ("hiring_trend", "12 open SDR and AE roles posted in the last 30 days", "Job boards", 10),
             ("tech_stack_change", "Evaluating sales engagement tools after a CRM migration", "G2", 15),
         ],
-        "email": ("sent", 3),
+        "email": ("meeting_booked", 9),
         "knowledge": (
             "Discovery call notes",
             "Marcus said reps spend nearly half their week researching accounts by hand before "
@@ -110,6 +110,7 @@ DEMO_ACCOUNTS = [
         "signals": [
             ("content_engagement", "Downloaded an outbound benchmarks report", "Content syndication", 40),
         ],
+        "email": ("no_reply", 16),
         "knowledge": None,
     },
     {
@@ -126,6 +127,7 @@ DEMO_ACCOUNTS = [
             ("hiring_trend", "Hiring their first 3 SDRs to build an outbound motion", "Job boards", 8),
             ("funding_round", "Closed a €15M Series A", "News", 70),
         ],
+        "email": ("replied", 5),
         "knowledge": None,
     },
     {
@@ -170,8 +172,13 @@ def seed(db: Session, analyze: bool = True, use_llm: bool = False) -> int:
                 db, account, contact, tone="professional", focus=None, use_llm=use_llm
             )
             email.status = status
-            if status == "sent":
-                email.sent_at = _ago(sent_days_ago or 0)
+            if sent_days_ago is not None:  # sent, then possibly an outcome
+                email.sent_at = _ago(sent_days_ago)
+                email.sent_via = "manual"
+                latest = account.latest_analysis
+                email.score_at_send = latest.intent_score if latest else None
+                if status != "sent":
+                    email.outcome_at = _ago(max(sent_days_ago - 2, 0))
             db.commit()
     return len(DEMO_ACCOUNTS)
 
