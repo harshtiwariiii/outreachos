@@ -26,14 +26,11 @@ services:
       # Signs login tokens – Render generates a random value
       - key: SECRET_KEY
         generateValue: true
-      # No GPU on the free plan, so the agents use the hosted Claude API.
-      # Until ANTHROPIC_API_KEY is set they run in transparent rules mode.
+      # Kept 100% free: no paid AI. The agents run on the transparent rules engine.
+      # (Full AI stays free when you run the app on your own PC with Ollama.
+      # The Claude API is supported but billed per use – deliberately not enabled.)
       - key: LLM_ENABLED
-        value: "true"
-      - key: LLM_PROVIDER
-        value: anthropic
-      # From https://platform.claude.com → API keys. Optional; leave empty for rules mode.
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      # Optional email sending / reply detection: add SMTP_HOST, SMTP_PORT,
-      # SMTP_USERNAME, SMTP_PASSWORD and IMAP_HOST under Environment (see docs/DEPLOY.md).
+        value: "false"
+      # Optional, free: email sending / reply detection with your own mailbox – add
+      # SMTP_HOST, SMTP_PORT, SMTP_USERNAME, SMTP_PASSWORD and IMAP_HOST under
+      # Environment (see docs/DEPLOY.md).

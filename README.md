@@ -108,7 +108,8 @@ Signals older than 30 days count 70%, and those older than 90 days count 40%. Ac
 ## Deploy for free
 
 The hosted version runs on **Neon** (Postgres), **Render** (API) and **Vercel** (website), all on free
-tiers and password-protected. Follow the 15-minute walkthrough in **[docs/DEPLOY.md](docs/DEPLOY.md)**.
+tiers with no card on file, and password-protected. It runs in free rules mode; see *Staying free* in
+the guide. Follow the 15-minute walkthrough in **[docs/DEPLOY.md](docs/DEPLOY.md)**.
 GitHub Actions keep the free API awake and run the daily signal/reply job.
 
 ## Quick start
